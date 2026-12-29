@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <!-- A stand-in for the system file provider, so tests can share folders without the picker. -->
+        <provider
+            android:name="com.localshare.TestDocumentsProvider"
+            android:authorities="com.localshare.test.documents"
+            android:exported="true"
+            android:grantUriPermissions="true"
+            android:permission="android.permission.MANAGE_DOCUMENTS">
+            <intent-filter>
+                <action android:name="android.content.action.DOCUMENTS_PROVIDER" />
+            </intent-filter>
+        </provider>
+        <provider
+            android:name="com.localshare.TestDocumentsProvider$Setup"
+            android:authorities="com.localshare.test.setup"
+            android:exported="true" />
+    </application>
+</manifest>

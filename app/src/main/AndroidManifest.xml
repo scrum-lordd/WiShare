@@ -10,6 +10,12 @@
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29" />
     <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" tools:ignore="ScopedStorage" />
+    <!-- Lets DocumentsContract recognise files from any storage provider the owner picks. -->
+    <queries>
+        <intent>
+            <action android:name="android.content.action.DOCUMENTS_PROVIDER" />
+        </intent>
+    </queries>
     <application
         android:name=".LocalShareApp"
         android:allowBackup="false"
@@ -26,11 +32,8 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
-        <activity android:name=".SettingsActivity"
-            android:exported="false"
-            android:label="Settings &amp; Users"
-            android:theme="@style/Theme.Material3.DayNight"
-            android:parentActivityName=".MainActivity" />
+        <activity android:name=".IntroActivity"
+            android:exported="false" />
         <activity android:name=".UserListActivity"
             android:exported="false"
             android:label="User Manager"

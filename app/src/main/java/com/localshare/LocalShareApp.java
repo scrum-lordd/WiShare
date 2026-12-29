@@ -1,13 +1,17 @@
 package com.localshare;
 
 import android.app.Application;
-import com.localshare.persistence.DbHelper;
 
-/* JADX INFO: loaded from: classes11.dex */
+import com.localshare.persistence.DbHelper;
+import com.localshare.util.AppPreferences;
+
 public class LocalShareApp extends Application {
-    @Override // android.app.Application
+    @Override
     public void onCreate() {
         super.onCreate();
-        new DbHelper(this).getWritableDatabase().close();
+        AppPreferences.applyTheme(AppPreferences.getTheme(this));
+        // Opening the database here runs any pending migration before the UI or servers use it.
+        DbHelper.get(this).getWritableDatabase();
+        new Thread(() -> AppPreferences.migrateLegacyFtpSettings(this), "settings-migration").start();
     }
 }

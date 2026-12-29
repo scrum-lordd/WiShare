@@ -18,7 +18,6 @@ public class UserDao {
         cv.put("id", u.id); 
         cv.put("username", u.username); 
         cv.put("password_hash", u.passwordHash);
-        cv.put("plain_password", u.plainPassword);
         cv.put("created_at", u.createdAt); 
         cv.put("is_approved", u.isApproved ? 1 : 0);
         cv.put("is_admin", u.isAdmin ? 1 : 0);
@@ -64,12 +63,6 @@ public class UserDao {
         u.id = c.getString(c.getColumnIndexOrThrow("id"));
         u.username = c.getString(c.getColumnIndexOrThrow("username"));
         u.passwordHash = c.getString(c.getColumnIndexOrThrow("password_hash"));
-        
-        int plainIdx = c.getColumnIndex("plain_password");
-        if(plainIdx >= 0){
-            u.plainPassword = c.getString(plainIdx);
-        }
-
         u.createdAt = c.getLong(c.getColumnIndexOrThrow("created_at"));
         u.isApproved = c.getInt(c.getColumnIndexOrThrow("is_approved")) == 1;
 
@@ -90,6 +83,15 @@ public class UserDao {
         ContentValues cv = new ContentValues(); 
         cv.put("is_approved", approved ? 1 : 0);
         db.update("users", cv, "id=?", new String[]{id});
+    }
+
+    /** Replaces the password hash and signs the user out everywhere. */
+    public void updatePasswordHash(String id, String passwordHash){
+        SQLiteDatabase db = helper.getWritableDatabase();
+        ContentValues cv = new ContentValues();
+        cv.put("password_hash", passwordHash);
+        if(db.update("users", cv, "id=?", new String[]{id}) == 0) throw new IllegalStateException("User not found");
+        db.delete("sessions", "user_id=?", new String[]{id});
     }
 
     public void setAdmin(String id, boolean admin){
@@ -127,5 +129,7 @@ public class UserDao {
         db.delete("sessions", "user_id=?", new String[]{id});
         db.delete("access_requests", "user_id=?", new String[]{id});
         db.delete("permissions", "user_id=?", new String[]{id});
+        db.delete("access_denials", "user_id=?", new String[]{id});
+        db.delete("transfer_logs", "user_id=?", new String[]{id});
     }
 }

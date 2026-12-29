@@ -4,7 +4,6 @@ public class User {
     public String id;
     public String username;
     public String passwordHash;
-    public String plainPassword;
     public long createdAt;
     public boolean isApproved;
     public boolean isAdmin;

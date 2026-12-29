@@ -9,6 +9,7 @@ import com.localshare.security.SecureTokenGenerator;
 import com.localshare.server.ServerConfig;
 
 public class AuthService {
+    public static final int MIN_PASSWORD_LENGTH = 8;
     private final UserDao userDao;
     private final SessionDao sessionDao;
 
@@ -27,17 +28,13 @@ public class AuthService {
 
     private User createUser(String username, char[] password, boolean approved, boolean admin) throws Exception {
         if(username==null || username.trim().length()<3 || username.trim().length()>32) throw new IllegalArgumentException("Username must be 3-32 characters");
-        int minPassLen = admin ? 6 : 8;
-        if(password==null || password.length<minPassLen) throw new IllegalArgumentException("Password must be at least " + minPassLen + " characters");
+        validatePassword(password);
         String cleanUser = username.trim();
         if(userDao.findByUsername(cleanUser)!=null) throw new IllegalStateException("Username already exists");
-        byte[] salt = PasswordHasher.generateSalt();
-        byte[] hash = PasswordHasher.hash(password, salt);
         User u = new User();
         u.id = SecureTokenGenerator.generateOpaqueId();
         u.username = cleanUser;
-        u.passwordHash = PasswordHasher.encode(salt, hash);
-        u.plainPassword = new String(password);
+        u.passwordHash = PasswordHasher.hashToString(password);
         u.createdAt = System.currentTimeMillis();
         u.isApproved = approved;
         u.isAdmin = admin;
@@ -46,13 +43,24 @@ public class AuthService {
         return u;
     }
 
+    /** Owner-side reset. Existing sessions for the user are ended. */
+    public void resetPassword(String userId, char[] password){
+        validatePassword(password);
+        userDao.updatePasswordHash(userId, PasswordHasher.hashToString(password));
+    }
+
+    private static void validatePassword(char[] password){
+        if(password==null || password.length<MIN_PASSWORD_LENGTH) throw new IllegalArgumentException("Password must be at least " + MIN_PASSWORD_LENGTH + " characters");
+    }
+
+    /**
+     * Returns a session token, or null. Unknown, blocked and wrong-password attempts look the same and take the same time,
+     * so the answer does not reveal which accounts exist.
+     */
     public String login(String username, char[] password, String ip, String userAgent) throws Exception {
         User u = userDao.findByUsername(username);
-        if(u==null) return null;
-        if(u.isBlocked()){
-            throw new IllegalStateException("Your account is currently blocked.");
-        }
-        if(!PasswordHasher.verify(password, u.passwordHash)) return null;
+        boolean correct = PasswordHasher.verify(password, u==null ? null : u.passwordHash);
+        if(!correct || u.isBlocked()) return null;
         // create session
         String rawToken = SecureTokenGenerator.generateToken();
         String hash = SecureTokenGenerator.hashToken(rawToken);
@@ -82,9 +90,9 @@ public class AuthService {
             sessionDao.delete(hash);
             return null;
         }
-        // Check if user has been blocked
+        // The account may have been blocked or deleted since sign-in
         User u = userDao.findById(s.userId);
-        if(u != null && u.isBlocked()){
+        if(u == null || u.isBlocked()){
             sessionDao.delete(hash);
             return null;
         }

@@ -1,69 +1,39 @@
 <!doctype html>
 <html lang="en">
 <head>
-  <meta charset="utf-8"/>
-  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover"/>
-  <title>Create Account - WiShare</title>
-  <meta name="theme-color" content="#080d1c"/>
-  <link rel="icon" type="image/png" href="/static/wishare-icon.png"/>
-  <link rel="stylesheet" href="/static/styles.css"/>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Create account - WiShare</title>
+  <link rel="icon" type="image/png" href="/static/wishare-icon.png">
+  <link rel="stylesheet" href="/static/styles.css">
 </head>
-<body class="auth-body">
-  <div class="login-wrap">
-    <img class="drive-logo-svg auth-logo" src="/static/wishare-icon.png" alt="WiShare"/>
-    <h2>Create Account</h2>
-    <p class="subtext">to access your WiShare space</p>
+<body class="auth">
+  <main class="auth-card">
+    <span class="brand"><img src="/static/wishare-icon.png" alt="">WiShare</span>
+    <h1>Create account</h1>
+    <p class="muted">The phone’s owner approves you before you can open files.</p>
 
-    <input id="u" placeholder="Choose a username (3-32 chars)" autocomplete="username"/>
-    <input id="p" type="password" placeholder="Password (min 8 characters)" autocomplete="new-password"/>
-    <button id="btn" class="primary">Register</button>
+    <form id="authForm" data-mode="register" novalidate>
+      <div class="field">
+        <label for="username">Username</label>
+        <input class="input" id="username" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="32" required aria-describedby="usernameError">
+        <p class="error" id="usernameError" hidden></p>
+      </div>
+      <div class="field">
+        <label for="password">Password</label>
+        <div class="password">
+          <input class="input" id="password" type="password" autocomplete="new-password" required aria-describedby="passwordError passwordHint">
+          <button type="button" id="togglePassword" aria-controls="password" aria-pressed="false" aria-label="Show password">Show</button>
+        </div>
+        <p class="hint" id="passwordHint">At least 8 characters. This connection isn’t encrypted, so don’t reuse a password from another site.</p>
+        <p class="error" id="passwordError" hidden></p>
+      </div>
+      <p class="error" id="formError" role="alert" hidden></p>
+      <button class="btn primary" id="submit">Create account</button>
+    </form>
 
-    <div class="auth-footer">
-      <span>Already have an account? </span>
-      <a href="/login">Sign in</a>
-    </div>
-    <div id="msg"></div>
-  </div>
-
-  <script>
-    document.getElementById('btn').onclick = async () => {
-      const username = document.getElementById('u').value.trim();
-      const password = document.getElementById('p').value;
-      if (!username || !password) {
-        document.getElementById('msg').textContent = 'Please enter both username and password';
-        return;
-      }
-      try {
-        const res = await fetch('/api/register', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ username, password })
-        });
-        if (res.ok) {
-          document.getElementById('msg').style.color = '#137333';
-          document.getElementById('msg').textContent = 'Account registered! Logging you in...';
-          // Auto login
-          const loginRes = await fetch('/api/login', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ username, password })
-          });
-          if (loginRes.ok) {
-            window.location.href = '/#/folders/root';
-          } else {
-            window.location.href = '/login';
-          }
-        } else {
-          document.getElementById('msg').style.color = '#d93025';
-          document.getElementById('msg').textContent = await res.text();
-        }
-      } catch (e) {
-        document.getElementById('msg').textContent = 'Connection error. Check Wi-Fi.';
-      }
-    };
-    document.getElementById('p').addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') document.getElementById('btn').click();
-    });
-  </script>
+    <p class="muted">Already have an account? <a href="/login">Sign in</a></p>
+  </main>
+  <script src="/static/auth.js"></script>
 </body>
 </html>
