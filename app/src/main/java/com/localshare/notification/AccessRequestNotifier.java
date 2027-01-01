@@ -43,7 +43,7 @@ public class AccessRequestNotifier {
     public static void createNotificationChannel(Context context) {
         NotificationManager nm = (NotificationManager) context.getSystemService(NotificationManager.class);
         if (nm != null) {
-            NotificationChannel channel = new NotificationChannel(CHANNEL_REQUESTS, "WiShare Access Requests", 4);
+            NotificationChannel channel = new NotificationChannel(CHANNEL_REQUESTS, "WiShare Access Requests", NotificationManager.IMPORTANCE_HIGH);
             channel.setDescription("Alerts when new users request access to WiShare shared files");
             channel.enableVibration(true);
             channel.setShowBadge(true);
@@ -89,20 +89,20 @@ public class AccessRequestNotifier {
             createNotificationChannel(context);
             int notifId = Math.abs(userId.hashCode());
             Intent openIntent = new Intent(context, (Class<?>) MainActivity.class);
-            openIntent.setFlags(335544320);
+            openIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
             openIntent.putExtra("highlight_requests", true);
-            PendingIntent openPending = PendingIntent.getActivity(context, notifId, openIntent, 201326592);
+            PendingIntent openPending = PendingIntent.getActivity(context, notifId, openIntent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
             Intent approveIntent = new Intent(context, (Class<?>) AccessRequestActionReceiver.class);
             approveIntent.setAction(ACTION_APPROVE);
             approveIntent.putExtra(EXTRA_USER_ID, userId);
             approveIntent.putExtra(EXTRA_USERNAME, username);
-            PendingIntent approvePending = PendingIntent.getBroadcast(context, (notifId * 3) + 1, approveIntent, 201326592);
+            PendingIntent approvePending = PendingIntent.getBroadcast(context, (notifId * 3) + 1, approveIntent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
             Intent denyIntent = new Intent(context, (Class<?>) AccessRequestActionReceiver.class);
             denyIntent.setAction(ACTION_DENY);
             denyIntent.putExtra(EXTRA_USER_ID, userId);
             denyIntent.putExtra(EXTRA_USERNAME, username);
-            PendingIntent denyPending = PendingIntent.getBroadcast(context, (notifId * 3) + 2, denyIntent, 201326592);
-            NotificationCompat.Builder builder = new NotificationCompat.Builder(context, CHANNEL_REQUESTS).setSmallIcon(com.localshare.R.mipmap.ic_launcher).setContentTitle("WiShare • Access Request").setContentText(username + " is requesting access to shared files").setStyle(new NotificationCompat.BigTextStyle().bigText("User '" + username + "' wants access to your shared files. You can approve or decline right here.")).setPriority(1).setCategory(NotificationCompat.CATEGORY_STATUS).setAutoCancel(true).setContentIntent(openPending).addAction(R.drawable.ic_menu_add, "Approve", approvePending).addAction(R.drawable.ic_menu_close_clear_cancel, "Decline", denyPending);
+            PendingIntent denyPending = PendingIntent.getBroadcast(context, (notifId * 3) + 2, denyIntent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+            NotificationCompat.Builder builder = new NotificationCompat.Builder(context, CHANNEL_REQUESTS).setSmallIcon(com.localshare.R.drawable.ic_notification).setContentTitle("WiShare • Access Request").setContentText(username + " is requesting access to shared files").setStyle(new NotificationCompat.BigTextStyle().bigText("User '" + username + "' wants access to your shared files. You can approve or decline right here.")).setPriority(1).setCategory(NotificationCompat.CATEGORY_STATUS).setAutoCancel(true).setContentIntent(openPending).addAction(R.drawable.ic_menu_add, "Approve", approvePending).addAction(R.drawable.ic_menu_close_clear_cancel, "Decline", denyPending);
             NotificationManagerCompat.from(context).notify(notifId, builder.build());
         } catch (SecurityException se) {
             se.printStackTrace();

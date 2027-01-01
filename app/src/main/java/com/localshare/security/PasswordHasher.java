@@ -12,6 +12,11 @@ public final class PasswordHasher {
     private static final int HASH_LEN = 32;
     private static final SecureRandom RND = new SecureRandom();
 
+    public static String hashToString(char[] password){
+        byte[] salt = generateSalt();
+        return encode(salt, hash(password, salt));
+    }
+
     public static byte[] generateSalt(){
         byte[] s = new byte[SALT_LEN];
         RND.nextBytes(s);
@@ -32,8 +37,13 @@ public final class PasswordHasher {
         return Base64.getEncoder().encodeToString(salt) + "$" + Base64.getEncoder().encodeToString(hash);
     }
 
+    /** With no stored hash it does the same work and fails, so callers do not reveal by timing that an account is missing. */
     public static boolean verify(char[] password, String stored){
         try{
+            if(stored == null){
+                hash(password, new byte[SALT_LEN]);
+                return false;
+            }
             String[] parts = stored.split("\\$");
             if(parts.length!=2) return false;
             byte[] salt = Base64.getDecoder().decode(parts[0]);

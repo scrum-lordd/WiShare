@@ -1,1349 +1,635 @@
-// WiShare file sharing client
-let currentUser = { userId: '', username: 'User', isAdmin: false, hasAllFilesAccess: false };
-let currentMode = 'shared'; // 'shared' | 'device'
-let currentFolderId = 'root';
-let currentDevicePath = '';
-let currentFiles = [];
-let currentFolders = [];
-let allFiles = []; // for search filtering
-let allFolders = [];
-let isListView = false;
-let isSelectionMode = false;
-let selectedKeys = new Set();
+'use strict';
 
-function getItemKey(item) {
-  return currentMode === 'device' ? item.path : item.id;
-}
+const $ = id => document.getElementById(id);
+const APPROVAL_POLL_MS = 4000;
+const TEXT_PREVIEW_BYTES = 512 * 1024;
 
-function getViewUrl(f) {
-  if (currentMode === 'device' || (f && f.path !== undefined && !f.id)) {
-    return '/api/admin/fs/view?path=' + encodeURIComponent(f.path);
+let me = null;
+let place = null;              // where we are: { mode: 'shared' | 'device', key, canUpload }
+let items = [];
+let selecting = false;
+let selected = new Set();
+let approvalTimer = 0;
+let loadCount = 0;
+let grid = localStorage.getItem('view') === 'grid';
+
+// --- Small helpers ---------------------------------------------------------------------------
+
+function el(tag, props = {}, ...children) {
+  const node = document.createElement(tag);
+  for (const [name, value] of Object.entries(props)) {
+    if (name.startsWith('aria')) node.setAttribute('aria-' + name.slice(4).toLowerCase(), value);
+    else if (name in node && name !== 'role') node[name] = value;
+    else node.setAttribute(name, value);
   }
-  return '/api/view/' + encodeURIComponent(f.id);
+  node.append(...children);
+  return node;
 }
 
-function getDownloadUrl(f) {
-  if (currentMode === 'device' || (f && f.path !== undefined && !f.id)) {
-    return '/api/admin/fs/download?path=' + encodeURIComponent(f.path);
-  }
-  return '/api/download/' + encodeURIComponent(f.id);
+function icon(name, className = 'icon') {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('class', className);
+  svg.setAttribute('aria-hidden', 'true');
+  const use = document.createElementNS('http://www.w3.org/2000/svg', 'use');
+  use.setAttribute('href', '#i-' + name);
+  svg.append(use);
+  return svg;
 }
 
-function updateAdminToolbar() {
-  const canWriteHere = currentUser.isAdmin && (currentMode === 'device' || (currentFolderId && currentFolderId !== 'root'));
-  document.getElementById('btnUploadFiles')?.classList.toggle('hidden', !canWriteHere);
-  document.getElementById('btnNewFolder')?.classList.toggle('hidden', !canWriteHere);
-  document.getElementById('btnDeleteSelected')?.classList.toggle('hidden', !currentUser.isAdmin);
-}
-
-function updateSelectionBar() {
-  const bar = document.getElementById('selectionBar');
-  const countEl = document.getElementById('selectionCountText');
-  const btnSel = document.getElementById('btnSelectMode');
-  if (!bar) return;
-  if (isSelectionMode) {
-    bar.classList.remove('hidden');
-    countEl.textContent = selectedKeys.size + ' selected';
-    if (btnSel) btnSel.querySelector('span').textContent = 'Done';
-  } else {
-    bar.classList.add('hidden');
-    if (btnSel) btnSel.querySelector('span').textContent = 'Select';
-  }
-}
-
-// Helpers
 function formatBytes(bytes) {
-  if (!bytes || bytes <= 0) return '0 B';
-  const k = 1024;
-  const sizes = ['B', 'KB', 'MB', 'GB', 'TB'];
-  const i = Math.floor(Math.log(bytes) / Math.log(k));
-  return parseFloat((bytes / Math.pow(k, i)).toFixed(1)) + ' ' + sizes[i];
+  if (!(bytes > 0)) return '0 B';
+  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+  const i = Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), units.length - 1);
+  return Number((bytes / 1024 ** i).toFixed(1)) + ' ' + units[i];
 }
 
-function formatDate(ts) {
-  if (!ts) return '—';
-  const d = new Date(ts);
-  return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+const plural = (n, noun) => `${n} ${noun}${n === 1 ? '' : 's'}`;
+
+function toast(text, bad = false) {
+  const node = el('div', { className: bad ? 'toast bad' : 'toast', textContent: text });
+  $('toasts').replaceChildren(node);
+  setTimeout(() => node.remove(), bad ? 8000 : 4000);
 }
 
-function getFileIcon(name, mime) {
-  const n = (name || '').toLowerCase();
-  const m = (mime || '').toLowerCase();
+const KINDS = [
+  ['image', /^image\//, /\.(png|jpe?g|gif|webp|svg|bmp)$/i],
+  ['video', /^video\//, /\.(mp4|webm|mkv|mov|avi)$/i],
+  ['audio', /^audio\//, /\.(mp3|wav|ogg|m4a|aac|flac)$/i],
+  ['pdf', /pdf/, /\.pdf$/i],
+  ['zip', /zip|compressed|x-tar|x-7z/, /\.(zip|tar|gz|rar|7z)$/i],
+  ['text', /^text\/|json|javascript/, /\.(txt|md|log|json|js|html|css|java|py|c|cpp|xml|sh|csv)$/i],
+];
+const kindOf = f => (KINDS.find(([, mime, name]) => mime.test(f.mime || '') || name.test(f.name)) || ['file'])[0];
+const ICONS = { image: 'image', video: 'video', audio: 'audio', zip: 'zip', text: 'text', pdf: 'text', file: 'file' };
 
-  if (m.startsWith('image/') || /\.(png|jpg|jpeg|gif|webp|svg|bmp)$/.test(n)) return '🖼️';
-  if (m.startsWith('video/') || /\.(mp4|mkv|webm|avi|mov)$/.test(n)) return '🎬';
-  if (m.startsWith('audio/') || /\.(mp3|wav|ogg|m4a|aac|flac)$/.test(n)) return '🎵';
-  if (m.includes('pdf') || n.endsWith('.pdf')) return '📕';
-  if (/\.(zip|tar|gz|rar|7z)$/.test(n)) return '📦';
-  if (/\.(txt|md|log)$/.test(n)) return '📝';
-  if (/\.(json|js|html|css|java|py|cpp|c|xml|sh)$/.test(n)) return '📄';
-  if (/\.(doc|docx)$/.test(n)) return '📘';
-  if (/\.(xls|xlsx|csv)$/.test(n)) return '📊';
-  if (/\.(ppt|pptx)$/.test(n)) return '📙';
-  return '📄';
-}
+// Shared items are addressed by id, device storage by path.
+const isDevice = f => f.path !== undefined;
+const keyOf = f => (isDevice(f) ? f.path : f.id);
+const viewUrl = f => (isDevice(f) ? '/api/admin/fs/view?path=' : '/api/view/') + encodeURIComponent(keyOf(f));
+const downloadUrl = f => (isDevice(f) ? '/api/admin/fs/download?path=' : '/api/download/') + encodeURIComponent(keyOf(f));
+const canEditHere = () => me.isAdmin && (place.mode === 'device' || place.key !== 'root');
 
-function isImage(name, mime) {
-  const n = (name || '').toLowerCase();
-  const m = (mime || '').toLowerCase();
-  return m.startsWith('image/') || /\.(png|jpg|jpeg|gif|webp|svg|bmp)$/.test(n);
-}
-
-function isVideo(name, mime) {
-  const n = (name || '').toLowerCase();
-  const m = (mime || '').toLowerCase();
-  return m.startsWith('video/') || /\.(mp4|webm|mkv|mov)$/.test(n);
-}
-
-function isAudio(name, mime) {
-  const n = (name || '').toLowerCase();
-  const m = (mime || '').toLowerCase();
-  return m.startsWith('audio/') || /\.(mp3|wav|ogg|m4a|aac)$/.test(n);
-}
-
-function isPdf(name, mime) {
-  const n = (name || '').toLowerCase();
-  const m = (mime || '').toLowerCase();
-  return m.includes('pdf') || n.endsWith('.pdf');
-}
-
-function isText(name, mime) {
-  const n = (name || '').toLowerCase();
-  const m = (mime || '').toLowerCase();
-  return m.startsWith('text/') || /\.(txt|json|js|html|css|java|py|xml|md|sh|csv)$/.test(n);
-}
-
-// API Fetch wrapper
-async function api(path, opts = {}) {
-  const res = await fetch(path, opts);
-  if (res.status === 401) {
-    window.location.href = '/login';
-    throw new Error('unauth');
+class ApiError extends Error {
+  constructor(status, message) {
+    super(message);
+    this.status = status;
   }
-  if (res.status === 403) {
-    try { await fetch('/api/request-access', { method: 'POST' }); } catch (ignore) {}
-    showApprovalNotice(true);
-    throw new Error('forbidden');
-  }
-  if (!res.ok) {
-    throw new Error(await res.text());
-  }
-  return res;
 }
 
-function showApprovalNotice(show) {
-  const el = document.getElementById('approvalNotice');
-  if (show) {
-    el.classList.remove('hidden');
-    document.getElementById('foldersSection').classList.add('hidden');
-    document.getElementById('filesSection').classList.add('hidden');
-    document.getElementById('emptyState').classList.add('hidden');
+async function api(path, body) {
+  let response;
+  try {
+    response = await fetch(path, body === undefined ? {} : {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+  } catch {
+    throw new ApiError(0, 'Can’t reach the phone. Check that you’re on the same network and sharing is still on.');
+  }
+  if (response.status === 401) {
+    location.href = '/login';
+    return new Promise(() => {}); // the page is going away
+  }
+  if (!response.ok) {
+    const text = await response.text();
+    let message = text;
+    try { message = JSON.parse(text).message || text; } catch { /* plain text */ }
+    throw new ApiError(response.status, message);
+  }
+  return response;
+}
+
+/** Asks for confirmation, or for a name when `value` is given. Resolves to the name, true, or null when cancelled. */
+function ask({ title, text = '', value, ok, danger = false }) {
+  const dialog = $('dialog');
+  const wantsName = value !== undefined;
+  $('dialogTitle').textContent = title;
+  $('dialogText').textContent = text;
+  $('dialogText').hidden = !text;
+  $('dialogField').hidden = !wantsName;
+  $('dialogInput').required = wantsName;
+  $('dialogInput').value = value || '';
+  $('dialogOk').textContent = ok;
+  $('dialogOk').className = danger ? 'btn danger' : 'btn primary';
+  dialog.showModal();
+  if (wantsName) {
+    const dot = value.lastIndexOf('.');
+    $('dialogInput').focus();
+    $('dialogInput').setSelectionRange(0, dot > 0 ? dot : value.length);
   } else {
-    el.classList.add('hidden');
+    $('dialogCancel').focus();
   }
+  return new Promise(resolve => {
+    dialog.querySelector('form').onsubmit = event => {
+      if (event.submitter.value !== 'ok') resolve(null);
+      else resolve(wantsName ? $('dialogInput').value.trim() || null : true);
+    };
+    // Escape. A late event from an earlier dialog must not answer this one.
+    dialog.onclose = () => { if (!dialog.open) resolve(null); };
+  });
+}
+// Enter in the name field would otherwise press the first button, which is Cancel.
+$('dialogInput').addEventListener('keydown', event => {
+  if (event.key !== 'Enter') return;
+  event.preventDefault();
+  $('dialogOk').click();
+});
+
+// --- States ----------------------------------------------------------------------------------
+
+function showState({ iconName, title, text, action, onAction, waiting = false }) {
+  const state = $('state');
+  state.className = waiting ? 'state waiting' : 'state';
+  state.replaceChildren(icon(iconName), el('h2', { textContent: title }), el('p', { className: 'muted', textContent: text }));
+  if (action) state.append(el('button', { className: 'btn', textContent: action, onclick: onAction }));
+  state.hidden = false;
+  $('items').hidden = true;
 }
 
-// Navigation / Route parsing
-function parseRoute() {
-  setSidebarOpen(false);
-  const hash = window.location.hash || '#/folders/root';
-
-  // File preview route: #/file/{id}/view
-  const fileMatch = hash.match(/^#\/file\/([^/]+)\/view$/);
-  if (fileMatch) {
-    const fileId = fileMatch[1];
-    openFilePreviewById(fileId);
-    return;
-  }
-
-  // Device Storage route: #/device or #/device/{encodedPath}
-  if (hash === '#/device' || hash.startsWith('#/device/')) {
-    const rawPath = hash.length > 9 ? decodeURIComponent(hash.slice(9)) : '';
-    closePreviewModal(false);
-    document.getElementById('navMyDrive')?.classList.remove('active');
-    document.getElementById('navDeviceStorage')?.classList.add('active');
-    loadDeviceFolder(rawPath);
-    return;
-  }
-
-  document.getElementById('navMyDrive')?.classList.add('active');
-  document.getElementById('navDeviceStorage')?.classList.remove('active');
-
-  // Folder route: #/folders/{id} or #/drive/my-drive
-  const folderMatch = hash.match(/^#\/folders\/([^/]+)$/);
-  if (folderMatch) {
-    const folderId = folderMatch[1];
-    closePreviewModal(false);
-    loadFolder(folderId);
-    return;
-  }
-
-  if (hash === '#/drive/my-drive' || hash === '' || hash === '#') {
-    closePreviewModal(false);
-    loadFolder('root');
-    return;
-  }
-
-  // Fallback
-  loadFolder('root');
+function showLoading() {
+  $('state').hidden = true;
+  $('items').hidden = false;
+  $('items').className = 'items';
+  $('items').setAttribute('aria-busy', 'true');
+  $('items').replaceChildren(...Array.from({ length: 4 }, () => el('li', { className: 'item skeleton', ariaHidden: 'true' })));
 }
 
-// Load folder contents (Shared SAF)
-async function loadFolder(folderId) {
-  currentMode = 'shared';
-  currentFolderId = folderId;
-  selectedKeys.clear();
-  updateSelectionBar();
-  updateAdminToolbar();
-  const q = (folderId && folderId !== 'root') ? '?folder=' + encodeURIComponent(folderId) : '';
+/** Shown until the owner approves. Checks regularly so files appear without a reload. */
+function showWaiting() {
+  $('toolbar').hidden = true;
+  $('search').parentElement.hidden = true;
+  $('selection').hidden = true;
+  if (me.requestStatus === 'PENDING') {
+    showState({ iconName: 'wait', waiting: true, title: 'Waiting for approval', text: 'The phone’s owner has been asked to let you in. Files appear here as soon as they approve.' });
+  } else {
+    const declined = me.requestStatus === 'DENIED';
+    showState({
+      iconName: 'wait',
+      waiting: true,
+      title: declined ? 'You don’t have access' : 'Ask for access',
+      text: declined ? 'The owner declined your request or removed your access. You can ask again.' : 'The phone’s owner needs to approve you before you can open files.',
+      action: declined ? 'Ask again' : 'Ask for access',
+      onAction: async () => {
+        try {
+          await api('/api/request-access', {});
+          await refreshMe();
+          showWaiting();
+        } catch (error) {
+          toast(error.message, true);
+        }
+      },
+    });
+  }
+  clearTimeout(approvalTimer);
+  approvalTimer = setTimeout(checkApproval, APPROVAL_POLL_MS);
+}
 
+async function checkApproval() {
+  const before = me.requestStatus;
+  try { await refreshMe(); } catch { /* keep waiting; the phone may be back shortly */ }
+  if (me.isApproved) route();
+  else if (me.requestStatus !== before) showWaiting(); // redrawing only on change keeps focus on the button
+  else approvalTimer = setTimeout(checkApproval, APPROVAL_POLL_MS);
+}
+
+async function refreshMe() {
+  me = await (await api('/api/me')).json();
+  $('userName').textContent = me.username;
+  $('adminTag').hidden = !me.isAdmin;
+  $('places').hidden = !me.isAdmin;
+}
+
+// --- Browsing --------------------------------------------------------------------------------
+
+async function load(mode, key) {
+  const load = ++loadCount;
+  place = { mode, key, canUpload: false };
+  setSelecting(false);
+  $('search').value = '';
+  $('toolbar').hidden = false;
+  $('search').parentElement.hidden = false;
+  $('placeShared').toggleAttribute('aria-current', mode === 'shared');
+  $('placeDevice').toggleAttribute('aria-current', mode === 'device');
+  updateActions();
+  showLoading();
   try {
-    const res = await api('/api/files' + q);
-    const data = await res.json();
-    showApprovalNotice(false);
-
-    // Update breadcrumbs
-    renderBreadcrumbs(data.breadcrumbs || [{ id: 'root', name: 'My Files' }]);
-
-    // Separate folders and files
-    const items = data.files || [];
-    currentFolders = items.filter(i => i.isFolder);
-    currentFiles = items.filter(i => !i.isFolder);
-    allFolders = [...currentFolders];
-    allFiles = [...currentFiles];
-
-    renderContent();
-  } catch (e) {
-    console.error('Error loading folder:', e);
+    const query = mode === 'device' ? '/api/admin/fs/list?path=' + encodeURIComponent(key) : '/api/files' + (key === 'root' ? '' : '?folder=' + encodeURIComponent(key));
+    const data = await (await api(query)).json();
+    if (load !== loadCount) return; // a newer navigation won
+    const byName = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+    items = data.files.sort((a, b) => b.isFolder - a.isFolder || byName.compare(a.name, b.name));
+    place.canUpload = mode === 'device' || Boolean(data.currentFolder.canUpload);
+    renderCrumbs(data.breadcrumbs);
+    updateActions();
+    render();
+  } catch (error) {
+    if (load !== loadCount) return;
+    items = [];
+    if (error.status === 403) {
+      await refreshMe().catch(() => {});
+      if (!me.isApproved) return showWaiting();
+    }
+    renderCrumbs([mode === 'device' ? { path: '', name: 'Device storage' } : { id: 'root', name: 'Shared files' }]);
+    showState({ iconName: 'folder', title: 'Can’t open this folder', text: error.message, action: 'Try again', onAction: reload });
   }
 }
 
-// Load Device Storage folder (Admin only)
-async function loadDeviceFolder(path) {
-  currentMode = 'device';
-  currentDevicePath = path || '';
-  selectedKeys.clear();
-  updateSelectionBar();
-  updateAdminToolbar();
+const reload = () => load(place.mode, place.key);
 
-  try {
-    const res = await fetch('/api/admin/fs/list?path=' + encodeURIComponent(currentDevicePath));
-    if (res.status === 401) {
-      window.location.href = '/login';
-      return;
-    }
-    if (res.status === 403) {
-      let msg = 'Grant Full File System Access in WiShare Settings on the host device to browse all storage.';
-      try {
-        const errJson = await res.json();
-        if (errJson && errJson.message) msg = errJson.message;
-      } catch (ignore) {}
-      renderBreadcrumbs([{ path: '', name: 'Device Storage' }]);
-      currentFolders = [];
-      currentFiles = [];
-      allFolders = [];
-      allFiles = [];
-      renderContent();
-      document.getElementById('emptyTitle').textContent = 'Device Storage Access Required';
-      document.getElementById('emptyDesc').textContent = msg;
-      return;
-    }
-    if (!res.ok) throw new Error(await res.text());
-    const data = await res.json();
-    showApprovalNotice(false);
-    document.getElementById('emptyTitle').textContent = 'This folder is empty';
-    document.getElementById('emptyDesc').textContent = 'No files or folders found here.';
-
-    renderBreadcrumbs(data.breadcrumbs || [{ path: '', name: 'Device Storage' }]);
-    const items = data.files || [];
-    currentFolders = items.filter(i => i.isFolder);
-    currentFiles = items.filter(i => !i.isFolder);
-    allFolders = [...currentFolders];
-    allFiles = [...currentFiles];
-    renderContent();
-  } catch (e) {
-    console.error('Error loading device folder:', e);
-  }
+function folderHash(folder) {
+  return isDevice(folder) ? '#/device/' + encodeURIComponent(folder.path) : '#/folders/' + encodeURIComponent(folder.id);
 }
 
-// Render breadcrumbs
-function renderBreadcrumbs(crumbs) {
-  const container = document.getElementById('breadcrumbsContainer');
-  container.innerHTML = '';
+function renderCrumbs(crumbs) {
+  $('crumbs').replaceChildren(...crumbs.map((crumb, i) => el('li', {}, i === crumbs.length - 1
+    ? el('h1', { textContent: crumb.name })
+    : el('a', { href: folderHash(crumb), textContent: crumb.name }))));
+}
 
-  crumbs.forEach((c, idx) => {
-    const isLast = idx === crumbs.length - 1;
-    const a = document.createElement('a');
-    a.className = 'bc-chip' + (isLast ? ' active' : '');
-    if (currentMode === 'device') {
-      a.textContent = c.name || 'Device Storage';
-      a.href = '#/device/' + encodeURIComponent(c.path || '');
-    } else {
-      a.textContent = c.id === 'root' && c.name === 'My Drive' ? 'My Files' : c.name;
-      a.href = '#/folders/' + (c.id === 'root' ? 'root' : c.id);
-    }
-    container.appendChild(a);
+function updateActions() {
+  $('upload').hidden = !place.canUpload;
+  $('newFolder').hidden = !canEditHere();
+  const toggle = $('viewToggle');
+  toggle.replaceChildren(icon(grid ? 'list' : 'grid'));
+  toggle.title = grid ? 'Show as list' : 'Show as grid';
+  toggle.setAttribute('aria-label', toggle.title);
+}
 
-    if (!isLast) {
-      const sep = document.createElement('span');
-      sep.className = 'bc-separator';
-      sep.innerHTML = '›';
-      container.appendChild(sep);
-    }
+function visibleItems() {
+  const term = $('search').value.trim().toLowerCase();
+  return term ? items.filter(item => item.name.toLowerCase().includes(term)) : items;
+}
+
+function render() {
+  const shown = visibleItems();
+  $('items').removeAttribute('aria-busy');
+  if (!shown.length) {
+    if (items.length) showState({ iconName: 'search', title: 'No matches', text: 'Nothing in this folder has that in its name.' });
+    else if (place.mode === 'shared' && place.key === 'root') showState({ iconName: 'folder', title: 'Nothing shared with you yet', text: 'When the owner shares a file or folder with you, it appears here.', action: 'Refresh', onAction: reload });
+    else showState({ iconName: 'folder', title: 'This folder is empty', text: place.canUpload ? 'Upload files or drop them here.' : 'There’s nothing in here yet.' });
+    return;
+  }
+  $('state').hidden = true;
+  $('items').hidden = false;
+  $('items').className = grid ? 'items grid' : 'items';
+  $('items').replaceChildren(...shown.map(renderItem));
+}
+
+function renderItem(item) {
+  const kind = item.isFolder ? 'folder' : kindOf(item);
+  const key = keyOf(item);
+  const visual = el('div', { className: 'item-visual ' + kind });
+  if (kind === 'image') {
+    const separator = isDevice(item) ? '&' : '?';
+    const thumb = el('img', { alt: '', loading: 'lazy', src: viewUrl(item) + separator + 'thumb=1' });
+    thumb.addEventListener('error', () => thumb.replaceWith(icon('image')));
+    visual.append(thumb);
+  } else {
+    visual.append(icon(item.isFolder ? 'folder' : ICONS[kind]));
+  }
+
+  const name = item.isFolder && !selecting
+    ? el('a', { className: 'item-name', href: folderHash(item), title: item.name, textContent: item.name })
+    : el('button', { className: 'item-name', type: 'button', title: item.name, textContent: item.name, onclick: () => (selecting ? toggleSelected(key) : openPreview(item)) });
+  const date = item.updatedAt ? new Date(item.updatedAt).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) : '';
+  const meta = [item.isFolder ? 'Folder' : formatBytes(item.size), date].filter(Boolean).join(' · ');
+
+  const row = el('li', { className: selected.has(key) ? 'item selected' : 'item' });
+  if (selecting) row.append(el('input', { type: 'checkbox', checked: selected.has(key), ariaLabel: 'Select ' + item.name, onchange: () => toggleSelected(key) }));
+  row.append(visual, el('div', { className: 'item-text' }, name, el('div', { className: 'item-meta', textContent: meta })));
+  if (selecting) return row;
+
+  const actions = el('div', { className: 'item-actions' });
+  const action = (iconName, label, run, className = '') => actions.append(
+    el('button', { className: 'icon-btn ' + className, type: 'button', title: label, ariaLabel: `${label} ${item.name}`, onclick: run }, icon(iconName)));
+  if (canEditHere()) {
+    action('edit', 'Rename', () => rename(item), 'admin-action');
+    action('delete', 'Delete', () => remove([item]), 'admin-action danger');
+  }
+  if (item.canDownload) action('download', 'Download', () => (item.isFolder ? downloadZip([item]) : download(item)));
+  if (actions.childElementCount) row.append(actions);
+  return row;
+}
+
+// --- Selection -------------------------------------------------------------------------------
+
+function setSelecting(on) {
+  selecting = on;
+  selected = new Set();
+  $('select').textContent = on ? 'Done' : 'Select';
+  $('select').setAttribute('aria-pressed', String(on));
+  $('selection').hidden = !on;
+  if (on) updateSelection();
+}
+
+function updateSelection() {
+  $('selectionCount').textContent = selected.size ? `${selected.size} selected` : 'Choose items';
+  $('downloadSelected').disabled = !selected.size;
+  $('deleteSelected').disabled = !selected.size;
+  $('deleteSelected').hidden = !canEditHere();
+  $('renameSelected').disabled = selected.size !== 1;
+  $('renameSelected').hidden = !canEditHere();
+}
+
+function toggleSelected(key) {
+  if (!selected.delete(key)) selected.add(key);
+  updateSelection();
+  // Updated in place so keyboard focus stays on the row.
+  [...$('items').children].forEach((row, i) => {
+    const on = selected.has(keyOf(visibleItems()[i]));
+    row.classList.toggle('selected', on);
+    row.querySelector('input').checked = on;
   });
 }
 
-// Render content (Folders & Files)
-function renderContent() {
-  const foldersSection = document.getElementById('foldersSection');
-  const filesSection = document.getElementById('filesSection');
-  const emptyState = document.getElementById('emptyState');
-  const foldersGrid = document.getElementById('foldersGrid');
-  const filesGrid = document.getElementById('filesGrid');
-  const filesTableBody = document.getElementById('filesTableBody');
+const selectedItems = () => items.filter(item => selected.has(keyOf(item)));
 
-  foldersGrid.innerHTML = '';
-  filesGrid.innerHTML = '';
-  filesTableBody.innerHTML = '';
+// --- Downloads -------------------------------------------------------------------------------
 
-  const hasFolders = currentFolders.length > 0;
-  const hasFiles = currentFiles.length > 0;
+function download(item) {
+  // The browser's own download manager handles progress, pausing and resuming.
+  el('a', { href: downloadUrl(item), download: item.name }).click();
+}
 
-  if (!hasFolders && !hasFiles) {
-    foldersSection.classList.add('hidden');
-    filesSection.classList.add('hidden');
-    emptyState.classList.remove('hidden');
-    return;
-  }
-
-  emptyState.classList.add('hidden');
-
-  // Render Folders
-  if (hasFolders) {
-    foldersSection.classList.remove('hidden');
-    currentFolders.forEach(folder => {
-      const key = getItemKey(folder);
-      const card = document.createElement('div');
-      card.className = 'folder-card';
-      card.title = folder.name;
-      const canEdit = currentUser.isAdmin && (currentMode === 'device' || currentFolderId !== 'root');
-      card.innerHTML = `
-        ${isSelectionMode ? `<input type="checkbox" class="item-select-cb" ${selectedKeys.has(key) ? 'checked' : ''} />` : ''}
-        <svg class="folder-card-icon" viewBox="0 0 24 24">
-          <path d="M10 4H4c-1.1 0-1.99.9-1.99 2L2 18c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8l-2-2z"/>
-        </svg>
-        <span class="folder-card-name">${escapeHtml(folder.name)}</span>
-        ${canEdit ? `
-          <div class="admin-card-actions">
-            <button class="btn-icon-mini btn-rename" title="Rename">✏️</button>
-            <button class="btn-icon-mini danger btn-delete" title="Delete">🗑️</button>
-          </div>
-        ` : ''}
-      `;
-      if (isSelectionMode) {
-        const cb = card.querySelector('.item-select-cb');
-        cb.onclick = (e) => {
-          e.stopPropagation();
-          if (cb.checked) selectedKeys.add(key); else selectedKeys.delete(key);
-          updateSelectionBar();
-        };
-      }
-      if (canEdit) {
-        card.querySelector('.btn-rename').onclick = (e) => { e.stopPropagation(); promptRenameItem(folder); };
-        card.querySelector('.btn-delete').onclick = (e) => { e.stopPropagation(); confirmDeleteItem(folder); };
-      }
-      card.onclick = () => {
-        if (isSelectionMode) {
-          if (selectedKeys.has(key)) selectedKeys.delete(key); else selectedKeys.add(key);
-          renderContent();
-          updateSelectionBar();
-          return;
-        }
-        if (currentMode === 'device') {
-          window.location.hash = '#/device/' + encodeURIComponent(folder.path);
-        } else {
-          window.location.hash = '#/folders/' + folder.id;
-        }
-      };
-      foldersGrid.appendChild(card);
-    });
-  } else {
-    foldersSection.classList.add('hidden');
-  }
-
-  // Render Files
-  if (hasFiles) {
-    filesSection.classList.remove('hidden');
-    const canEdit = currentUser.isAdmin && (currentMode === 'device' || currentFolderId !== 'root');
-
-    if (isListView) {
-      document.getElementById('filesGrid').classList.add('hidden');
-      document.getElementById('filesTableWrap').classList.remove('hidden');
-
-      currentFiles.forEach(f => {
-        const key = getItemKey(f);
-        const tr = document.createElement('tr');
-        const icon = getFileIcon(f.name, f.mime);
-        tr.innerHTML = `
-          <td>
-            <div class="td-file-name">
-              ${isSelectionMode ? `<input type="checkbox" class="item-select-cb-inline" ${selectedKeys.has(key) ? 'checked' : ''} />` : ''}
-              <span>${icon}</span>
-              <span title="${escapeHtml(f.name)}">${escapeHtml(f.name)}</span>
-            </div>
-          </td>
-          <td>${formatBytes(f.size)}</td>
-          <td>${escapeHtml((f.mime || 'File').split('/')[1] || 'File')}</td>
-          <td>${formatDate(f.updatedAt)}</td>
-          <td>
-            <div class="table-actions">
-              <button class="btn-row-action btn-preview" title="Open preview">Open</button>
-              <button class="btn-row-action btn-download-row" title="Download with Browser">Download</button>
-              ${canEdit ? `<button class="btn-icon-mini btn-rename" title="Rename">✏️</button><button class="btn-icon-mini danger btn-delete" title="Delete">🗑️</button>` : ''}
-            </div>
-          </td>
-        `;
-        if (isSelectionMode) {
-          const cb = tr.querySelector('.item-select-cb-inline');
-          cb.onclick = (e) => {
-            e.stopPropagation();
-            if (cb.checked) selectedKeys.add(key); else selectedKeys.delete(key);
-            updateSelectionBar();
-          };
-        }
-        tr.querySelector('.btn-preview').onclick = (e) => {
-          e.stopPropagation();
-          openFilePreview(f);
-        };
-        tr.querySelector('.btn-download-row').onclick = (e) => {
-          e.stopPropagation();
-          downloadFileNative(f);
-        };
-        if (canEdit) {
-          tr.querySelector('.btn-rename').onclick = (e) => { e.stopPropagation(); promptRenameItem(f); };
-          tr.querySelector('.btn-delete').onclick = (e) => { e.stopPropagation(); confirmDeleteItem(f); };
-        }
-        tr.onclick = () => {
-          if (isSelectionMode) {
-            if (selectedKeys.has(key)) selectedKeys.delete(key); else selectedKeys.add(key);
-            renderContent();
-            updateSelectionBar();
-            return;
-          }
-          openFilePreview(f);
-        };
-        filesTableBody.appendChild(tr);
-      });
-
-    } else {
-      document.getElementById('filesGrid').classList.remove('hidden');
-      document.getElementById('filesTableWrap').classList.add('hidden');
-
-      currentFiles.forEach(f => {
-        const key = getItemKey(f);
-        const card = document.createElement('div');
-        card.className = 'file-card';
-        card.title = f.name;
-
-        const icon = getFileIcon(f.name, f.mime);
-        const viewUrl = getViewUrl(f);
-        const imgThumb = isImage(f.name, f.mime)
-          ? `<img class="file-thumb-img" src="${viewUrl}" alt="${escapeHtml(f.name)}" loading="lazy"/>`
-          : `<span class="file-icon-large">${icon}</span>`;
-
-        card.innerHTML = `
-          ${isSelectionMode ? `<input type="checkbox" class="item-select-cb" ${selectedKeys.has(key) ? 'checked' : ''} />` : ''}
-          <div class="file-card-preview">
-            ${imgThumb}
-          </div>
-          <div class="file-card-info">
-            <div class="file-card-header">
-              <span class="file-type-badge">${icon}</span>
-              <span class="file-card-name">${escapeHtml(f.name)}</span>
-            </div>
-            <div class="file-card-footer">
-              <span class="file-card-size">${formatBytes(f.size)}</span>
-              ${canEdit ? `
-                <div class="admin-card-actions">
-                  <button class="btn-icon-mini btn-rename" title="Rename">✏️</button>
-                  <button class="btn-icon-mini danger btn-delete" title="Delete">🗑️</button>
-                </div>
-              ` : ''}
-              <button class="file-card-download-btn btn-card-dl" title="Download with Browser" onclick="event.stopPropagation()">
-                <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor">
-                  <path d="M19.35 10.04C18.67 6.59 15.64 4 12 4 9.11 4 6.6 5.64 5.35 8.04 2.34 8.36 0 10.91 0 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96zM17 13l-5 5-5-5h3V9h4v4h3z"/>
-                </svg>
-              </button>
-            </div>
-          </div>
-        `;
-
-        if (isSelectionMode) {
-          const cb = card.querySelector('.item-select-cb');
-          cb.onclick = (e) => {
-            e.stopPropagation();
-            if (cb.checked) selectedKeys.add(key); else selectedKeys.delete(key);
-            updateSelectionBar();
-          };
-        }
-        if (canEdit) {
-          card.querySelector('.btn-rename').onclick = (e) => { e.stopPropagation(); promptRenameItem(f); };
-          card.querySelector('.btn-delete').onclick = (e) => { e.stopPropagation(); confirmDeleteItem(f); };
-        }
-        card.querySelector('.btn-card-dl').onclick = (e) => {
-          e.stopPropagation();
-          downloadFileNative(f);
-        };
-        card.onclick = () => {
-          if (isSelectionMode) {
-            if (selectedKeys.has(key)) selectedKeys.delete(key); else selectedKeys.add(key);
-            renderContent();
-            updateSelectionBar();
-            return;
-          }
-          openFilePreview(f);
-        };
-        filesGrid.appendChild(card);
-      });
-    }
-  } else {
-    filesSection.classList.add('hidden');
+async function downloadZip(list) {
+  if (list.length === 1 && !list[0].isFolder) return download(list[0]);
+  const button = $('downloadSelected');
+  button.disabled = true;
+  toast('Preparing your ZIP…');
+  try {
+    const device = place.mode === 'device';
+    const response = await api(device ? '/api/admin/fs/download-zip' : '/api/download-zip', { [device ? 'paths' : 'ids']: list.map(keyOf) });
+    const url = URL.createObjectURL(await response.blob());
+    el('a', { href: url, download: list.length === 1 ? list[0].name + '.zip' : 'WiShare-files.zip' }).click();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+    toast('ZIP ready');
+  } catch (error) {
+    toast(error instanceof ApiError ? error.message : 'The download was interrupted. Try again.', true);
+  } finally {
+    button.disabled = false;
   }
 }
 
-// WiShare file preview
-let activePreviewFile = null;
+// --- Changing files --------------------------------------------------------------------------
 
-function openFilePreview(f) {
-  if (currentMode === 'shared' && f.id) {
-    window.location.hash = '#/file/' + f.id + '/view';
+async function change(run, done) {
+  try {
+    await run();
+    toast(done);
+  } catch (error) {
+    toast(error.message, true);
   }
-  showPreviewModalWithFile(f);
+  reload();
 }
 
-async function openFilePreviewById(fileId) {
-  let f = currentFiles.find(item => item.id === fileId);
-  if (!f) {
-    try {
-      const res = await api('/api/files/' + fileId + '/meta');
-      f = await res.json();
-    } catch (e) {
-      console.error(e);
-      return;
-    }
-  }
-  showPreviewModalWithFile(f);
+async function createFolder() {
+  const name = await ask({ title: 'New folder', value: '', ok: 'Create' });
+  if (!name) return;
+  change(() => (place.mode === 'device'
+    ? api('/api/admin/fs/mkdir', { path: place.key, name })
+    : api(`/api/folders/${encodeURIComponent(place.key)}/mkdir`, { name })), `Created ${name}`);
 }
 
-function showPreviewModalWithFile(f) {
-  activePreviewFile = f;
-  const modal = document.getElementById('previewModal');
-  const body = document.getElementById('modalPreviewBody');
-  const icon = document.getElementById('modalFileIcon');
-  const name = document.getElementById('modalFileName');
-  const size = document.getElementById('modalFileSize');
-  const downloadBtn = document.getElementById('modalDownloadBtn');
+async function rename(item) {
+  const name = await ask({ title: 'Rename', value: item.name, ok: 'Rename' });
+  if (!name || name === item.name) return;
+  change(() => (isDevice(item)
+    ? api('/api/admin/fs/rename', { path: item.path, name })
+    : api(`/api/files/${encodeURIComponent(item.id)}/rename`, { name })), `Renamed to ${name}`);
+}
 
-  icon.textContent = getFileIcon(f.name, f.mime);
-  name.textContent = f.name;
-  size.textContent = formatBytes(f.size);
-  downloadBtn.href = getDownloadUrl(f);
-  downloadBtn.setAttribute('download', f.name);
-  downloadBtn.onclick = null;
+async function remove(list) {
+  const what = list.length === 1 ? `“${list[0].name}”` : plural(list.length, 'item');
+  if (!await ask({ title: `Delete ${what}?`, text: 'This deletes from the phone itself and can’t be undone.', ok: 'Delete', danger: true })) return;
+  change(async () => {
+    if (place.mode === 'device') return api('/api/admin/fs/delete', { paths: list.map(keyOf) });
+    for (const item of list) await api(`/api/files/${encodeURIComponent(item.id)}/delete`, {});
+  }, `Deleted ${what}`);
+}
 
-  body.innerHTML = '';
-  const viewUrl = getViewUrl(f);
-  const fullStreamUrl = window.location.origin + viewUrl;
-
-  if (isImage(f.name, f.mime)) {
-    const img = document.createElement('img');
-    img.className = 'preview-img';
-    img.src = viewUrl;
-    img.alt = f.name;
-    body.appendChild(img);
-  } else if (isVideo(f.name, f.mime)) {
-    const container = document.createElement('div');
-    container.className = 'preview-video-container';
-    container.innerHTML = `
-      <video id="activeVideoPlayer" class="preview-video" controls autoplay playsinline preload="metadata">
-        <source src="${viewUrl}" type="video/webm">
-        <source src="${viewUrl}" type="video/mp4">
-        <source src="${viewUrl}" type="video/x-matroska">
-        Your browser does not support HTML5 video playback.
-      </video>
-      <div id="videoFallbackCard" class="video-fallback-card hidden">
-        <div class="video-fallback-title">⚠️ Browser Codec Notice</div>
-        <p class="video-fallback-desc">Your browser cannot decode this stream (e.g. MKV with AC3/DTS/HEVC). Stream it directly in VLC — no downloading needed:</p>
-        <div class="video-stream-url-box">
-          <input type="text" readonly id="videoStreamUrlInput" placeholder="Generating stream link…" class="stream-url-input" />
-          <button id="btnCopyStreamUrl" class="btn-copy-url">Copy</button>
-        </div>
-        <div class="video-fallback-btns">
-          <button id="btnOpenVLC" class="btn-video-action">📺 Open in VLC…</button>
-          <a id="btnDirectStreamLink" href="${viewUrl}" target="_blank" class="btn-video-action secondary">↗ Stream Tab</a>
-          <button class="btn-video-action secondary btn-chunk-dl-trigger">⬇ Download</button>
-        </div>
-      </div>
-      <div class="preview-bottom-actions">
-        <button id="btnToggleExternalPlayer" class="btn-preview-action">📺 Open in VLC / External Player</button>
-        <a href="${viewUrl}" target="_blank" rel="noopener noreferrer" class="btn-preview-action">↗ Direct Stream</a>
-        <button class="btn-preview-action btn-chunk-dl-trigger">⬇ Resumable Download</button>
-      </div>
-    `;
-
-    const video = container.querySelector('#activeVideoPlayer');
-    const fallbackCard = container.querySelector('#videoFallbackCard');
-    const copyBtn = container.querySelector('#btnCopyStreamUrl');
-    const copyInput = container.querySelector('#videoStreamUrlInput');
-    const toggleBtn = container.querySelector('#btnToggleExternalPlayer');
-    const vlcBtn = container.querySelector('#btnOpenVLC');
-    const directLink = container.querySelector('#btnDirectStreamLink');
-
-    let tokenUrl = null;
-    let tokenFetching = false;
-
-    async function fetchStreamToken() {
-      if (tokenUrl) return tokenUrl;
-      if (tokenFetching) {
-        // wait until done
-        await new Promise(resolve => {
-          const check = setInterval(() => { if (tokenUrl) { clearInterval(check); resolve(); } }, 100);
-        });
-        return tokenUrl;
-      }
-      tokenFetching = true;
-      try {
-        const res = await fetch('/api/stream-token/' + f.id, { method: 'POST' });
-        if (!res.ok) throw new Error('Token request failed: ' + res.status);
-        const data = await res.json();
-        tokenUrl = window.location.origin + data.url;
-      } catch (err) {
-        console.warn('Stream token failed, token-less URL used — VLC may fail if auth required', err);
-        tokenUrl = null; // mark failure
-      }
-      tokenFetching = false;
-      return tokenUrl;
-    }
-
-    function updateFallbackUI(url) {
-      if (!url) {
-        copyInput.value = 'Failed to generate stream token. Restart preview and try again.';
-        vlcBtn.textContent = '❌ Token error — retry';
-        return;
-      }
-      copyInput.value = url;
-      directLink.href = url;
-      vlcBtn.textContent = '📺 Open in VLC';
-    }
-
-    // Intercept VLC button — fetch token FIRST, then launch
-    vlcBtn.addEventListener('click', async () => {
-      vlcBtn.textContent = '⏳ Generating link…';
-      vlcBtn.disabled = true;
-      const url = await fetchStreamToken();
-      vlcBtn.disabled = false;
-      if (!url) {
-        updateFallbackUI(null);
-        return;
-      }
-      updateFallbackUI(url);
-      // Launch VLC via protocol handler
-      window.location.href = 'vlc://' + url;
-    });
-
-    video.onerror = async () => {
-      fallbackCard.classList.remove('hidden');
-      // Pre-fetch token in background so it's ready when user clicks VLC
-      fetchStreamToken().then(url => { if (url) updateFallbackUI(url); });
+function uploadOne(file, target) {
+  const name = encodeURIComponent(file.name);
+  const url = target.mode === 'device'
+    ? `/api/admin/fs/upload?path=${encodeURIComponent(target.key)}&filename=${name}`
+    : `/api/upload/${encodeURIComponent(target.key)}?filename=${name}`;
+  return new Promise((resolve, reject) => {
+    const request = new XMLHttpRequest(); // fetch cannot report upload progress
+    request.open('POST', url);
+    request.upload.onprogress = event => { if (event.lengthComputable) $('uploadProgress').value = event.loaded / event.total * 100; };
+    request.onload = () => {
+      if (request.status === 401) location.href = '/login';
+      else if (request.status === 200) resolve();
+      else reject(new Error(request.responseText));
     };
-
-    toggleBtn?.addEventListener('click', () => {
-      fallbackCard.classList.toggle('hidden');
-      // Pre-fetch token in background when panel opens
-      if (!fallbackCard.classList.contains('hidden') && !tokenUrl) {
-        fetchStreamToken().then(url => { if (url) updateFallbackUI(url); });
-      }
-    });
-
-    copyBtn?.addEventListener('click', async () => {
-      const url = await fetchStreamToken();
-      if (!url) { copyInput.value = 'Token error — close and reopen preview.'; return; }
-      updateFallbackUI(url);
-      try {
-        await navigator.clipboard.writeText(url);
-        copyBtn.textContent = '✓ Copied!';
-        setTimeout(() => { copyBtn.textContent = 'Copy'; }, 2000);
-      } catch (_) {
-        copyInput.select();
-        document.execCommand('copy');
-      }
-    });
-
-    container.querySelectorAll('.btn-chunk-dl-trigger').forEach(btn => {
-      btn.onclick = () => downloadFileNative(f);
-    });
-
-    body.appendChild(container);
-
-
-  } else if (isAudio(f.name, f.mime)) {
-    const wrap = document.createElement('div');
-    wrap.className = 'preview-audio-wrap';
-    wrap.innerHTML = `
-      <div class="preview-audio-icon">🎵</div>
-      <h3>${escapeHtml(f.name)}</h3>
-      <audio controls autoplay src="${viewUrl}"></audio>
-      <div class="preview-bottom-actions" style="margin-top:16px;">
-        <button class="btn-preview-action btn-chunk-dl-trigger" style="color:var(--drive-text); background:#f0f4f9;">
-          ⬇ Download
-        </button>
-      </div>
-    `;
-    wrap.querySelector('.btn-chunk-dl-trigger').onclick = () => downloadFileNative(f);
-    body.appendChild(wrap);
-  } else if (isPdf(f.name, f.mime)) {
-    const container = document.createElement('div');
-    container.className = 'pdf-preview-container';
-    container.innerHTML = `
-      <iframe src="${viewUrl}#view=FitH" class="preview-pdf-frame" title="PDF Preview"></iframe>
-      <div class="preview-bottom-actions">
-        <a href="${viewUrl}" target="_blank" rel="noopener noreferrer" class="btn-preview-action">
-          ↗ Open in New Window
-        </a>
-        <button class="btn-preview-action btn-chunk-dl-trigger">
-          ⬇ Download
-        </button>
-      </div>
-    `;
-    container.querySelector('.btn-chunk-dl-trigger').onclick = () => downloadFileNative(f);
-    body.appendChild(container);
-  } else if (isText(f.name, f.mime)) {
-    const pre = document.createElement('pre');
-    pre.className = 'preview-text-box';
-    pre.textContent = 'Loading text preview...';
-    body.appendChild(pre);
-    fetch(viewUrl)
-      .then(r => r.text())
-      .then(t => { pre.textContent = t; })
-      .catch(() => { pre.textContent = 'Failed to load text preview.'; });
-  } else {
-    const box = document.createElement('div');
-    box.className = 'preview-generic-box';
-    box.innerHTML = `
-      <div class="generic-icon">${getFileIcon(f.name, f.mime)}</div>
-      <div class="generic-title">${escapeHtml(f.name)}</div>
-      <div class="generic-desc">${formatBytes(f.size)} • No preview available</div>
-      <button class="modal-btn-download btn-chunk-dl-trigger" style="margin-top:12px; border:none; cursor:pointer;">Download</button>
-    `;
-    box.querySelector('.btn-chunk-dl-trigger').onclick = () => downloadFileNative(f);
-    body.appendChild(box);
-  }
-
-  modal.classList.remove('hidden');
+    request.onerror = () => reject(new Error('The connection was lost.'));
+    request.send(file);
+  });
 }
 
-function closePreviewModal(updateHash = true) {
-  const modal = document.getElementById('previewModal');
-  const body = document.getElementById('modalPreviewBody');
-  const media = body.querySelectorAll('video, audio');
-  media.forEach(m => m.pause());
+async function upload(fileList) {
+  const files = [...fileList];
+  if (!files.length || !place.canUpload || !$('uploadPanel').hidden) return;
+  const target = place;
+  const failures = [];
+  $('uploadPanel').hidden = false;
+  for (const [i, file] of files.entries()) {
+    $('uploadName').textContent = file.name;
+    $('uploadCount').textContent = `Uploading ${i + 1} of ${files.length}`;
+    $('uploadProgress').value = 0;
+    try { await uploadOne(file, target); } catch (error) { failures.push(`${file.name}: ${error.message}`); }
+  }
+  $('uploadPanel').hidden = true;
+  if (failures.length) toast(`${failures.length} of ${files.length} not uploaded. ${failures[0]}`, true);
+  else toast(`Uploaded ${plural(files.length, 'file')}`);
+  if (place === target) reload();
+}
 
-  modal.classList.add('hidden');
-  body.innerHTML = '';
-  activePreviewFile = null;
+// --- Preview ---------------------------------------------------------------------------------
 
-  if (updateHash) {
-    if (currentMode === 'device') {
-      window.location.hash = '#/device/' + encodeURIComponent(currentDevicePath || '');
-    } else {
-      window.location.hash = '#/folders/' + (currentFolderId || 'root');
+function openPreview(item) {
+  if (isDevice(item)) showPreview(item);
+  else location.hash = `#/file/${encodeURIComponent(item.id)}/view`;
+}
+
+function previewMessage(iconName, text, ...extra) {
+  $('previewBody').replaceChildren(icon(iconName, 'icon big'), el('p', { role: 'status', textContent: text }), ...extra);
+}
+
+function showPreview(item) {
+  const body = $('previewBody');
+  const url = viewUrl(item);
+  $('previewName').textContent = item.name;
+  $('previewSize').textContent = formatBytes(item.size);
+  $('previewDownload').hidden = item.canDownload === false;
+  $('previewDownload').href = downloadUrl(item);
+  $('previewDownload').download = item.name;
+
+  const files = visibleItems().filter(f => !f.isFolder);
+  const index = files.findIndex(f => keyOf(f) === keyOf(item));
+  for (const [id, neighbour] of [['previewPrev', files[index - 1]], ['previewNext', index < 0 ? undefined : files[index + 1]]]) {
+    $(id).disabled = !neighbour;
+    $(id).hidden = files.length < 2 || index < 0;
+    $(id).onclick = () => openPreview(neighbour);
+  }
+
+  const spinner = el('div', { className: 'spinner', role: 'status', ariaLabel: 'Loading preview' });
+  const failed = kind => previewMessage(kind, 'This preview couldn’t be loaded. The file may be damaged, or no longer shared with you.');
+  switch (kindOf(item)) {
+    case 'image': {
+      const image = el('img', { alt: item.name, hidden: true });
+      image.addEventListener('load', () => { spinner.remove(); image.hidden = false; });
+      image.addEventListener('error', () => failed('image'));
+      body.replaceChildren(spinner, image);
+      image.src = url;
+      break;
     }
+    case 'video':
+      showVideo(item, url);
+      break;
+    case 'audio': {
+      const audio = el('audio', { controls: true, src: url, ariaLabel: item.name });
+      audio.addEventListener('error', () => failed('audio'));
+      body.replaceChildren(icon('audio', 'icon big'), audio);
+      break;
+    }
+    case 'pdf':
+      body.replaceChildren(el('iframe', { src: url, title: item.name }), el('a', { className: 'btn', href: url, target: '_blank', rel: 'noopener', textContent: 'Open in new tab' }));
+      break;
+    case 'text':
+      body.replaceChildren(spinner);
+      showText(item, url, failed);
+      break;
+    default:
+      previewMessage('file', 'There’s no preview for this type of file.');
   }
+  if (!$('preview').open) $('preview').showModal();
 }
 
-// Direct Native Browser Download Handover
-function downloadFileNative(f) {
-  if (!f) return;
-  const url = typeof f === 'object' ? getDownloadUrl(f) : ('/api/download/' + encodeURIComponent(f));
-  const name = typeof f === 'object' ? f.name : '';
-  const a = document.createElement('a');
-  a.href = url;
-  if (name) {
-    a.setAttribute('download', name);
-  }
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-}
-
-function startChunkDownload(f) {
-  downloadFileNative(f);
-}
-
-async function runDownloadLoop() {
-  if (activeDownload.isLoopRunning) return;
-  activeDownload.isLoopRunning = true;
-
+async function showText(item, url, failed) {
   try {
-    while (activeDownload.state === 'DOWNLOADING' && activeDownload.downloadedBytes < activeDownload.fileSize) {
-      const start = activeDownload.downloadedBytes;
-      const end = Math.min(start + CHUNK_SIZE - 1, activeDownload.fileSize - 1);
+    const response = await fetch(url, { headers: { Range: `bytes=0-${TEXT_PREVIEW_BYTES - 1}` } });
+    if (!response.ok) throw new Error();
+    const pre = el('pre', { tabIndex: 0, textContent: await response.text() });
+    if ($('previewName').textContent !== item.name) return;
+    $('previewBody').replaceChildren(pre);
+    if (item.size > TEXT_PREVIEW_BYTES) $('previewBody').append(el('p', { textContent: 'Showing the beginning. Download the file to see all of it.' }));
+  } catch {
+    failed('text');
+  }
+}
 
-      activeDownload.abortController = new AbortController();
+function showVideo(item, url) {
+  const video = el('video', { controls: true, autoplay: true, playsInline: true, src: url, ariaLabel: item.name });
+  const extra = el('div', { className: 'preview-extra' });
+  if (!isDevice(item)) {
+    // External players have no session cookie, so they get a short-lived link instead.
+    const link = async () => location.origin + (await (await api('/api/stream-token/' + encodeURIComponent(item.id), {})).json()).url;
+    const run = action => async () => {
+      try { await action(await link()); } catch (error) { toast(error.message, true); }
+    };
+    extra.append(
+      el('button', { className: 'btn', type: 'button', textContent: 'Open in VLC', onclick: run(address => { location.href = 'vlc://' + address; }) }),
+      el('button', { className: 'btn', type: 'button', textContent: 'Copy stream link', onclick: run(copyStreamLink) }));
+  }
+  video.addEventListener('error', () => previewMessage('video', isDevice(item)
+    ? 'This browser can’t play this video. Download it to watch in another player.'
+    : 'This browser can’t play this video. Open it in VLC, or copy the stream link into another player. The link works for 5 minutes.', extra));
+  $('previewBody').replaceChildren(video, extra);
+}
 
-      let res;
-      try {
-        res = await fetch('/api/download/' + activeDownload.fileId, {
-          headers: {
-            'Range': `bytes=${start}-${end}`
-          },
-          signal: activeDownload.abortController.signal
-        });
-      } catch (err) {
-        if (activeDownload.state === 'PAUSED' || activeDownload.state === 'STOPPED') {
-          break;
-        }
-        console.error('Fetch chunk error:', err);
-        await new Promise(r => setTimeout(r, 1000));
-        continue;
-      }
+function copyStreamLink(address) {
+  // navigator.clipboard is unavailable on plain http, so select and copy by hand.
+  const input = el('input', { className: 'input', value: address, readOnly: true, ariaLabel: 'Stream link' });
+  $('previewBody').append(input);
+  input.select();
+  if (document.execCommand('copy')) {
+    input.remove();
+    toast('Stream link copied. It works for 5 minutes.');
+  }
+}
 
-      if (activeDownload.state !== 'DOWNLOADING') break;
+function closePreview() {
+  $('previewBody').replaceChildren(); // also stops playback
+  if ($('preview').open) $('preview').close();
+}
 
-      if (!res.ok && res.status !== 206) {
-        console.error('Chunk response not ok:', res.status);
-        break;
-      }
+function leavePreview() {
+  closePreview();
+  if (location.hash.startsWith('#/file/')) location.hash = place ? folderHash(place.mode === 'device' ? { path: place.key } : { id: place.key }) : '#/folders/root';
+}
+// Escape and Android's back gesture close the dialog natively. The event can arrive after another preview has opened.
+$('preview').addEventListener('close', () => { if (!$('preview').open) leavePreview(); });
+$('preview').addEventListener('keydown', event => {
+  if (event.target.matches('video, audio, input, pre')) return;
+  if (event.key === 'ArrowLeft') $('previewPrev').click();
+  if (event.key === 'ArrowRight') $('previewNext').click();
+});
 
-      const chunkBlob = await res.blob();
-      if (activeDownload.state !== 'DOWNLOADING') break;
+// --- Routes: #/folders/{id}, #/device/{path}, #/file/{id}/view ---------------------------------
 
-      activeDownload.chunks.push(chunkBlob);
-      activeDownload.downloadedBytes += chunkBlob.size;
-
-      const now = performance.now();
-      const elapsed = (now - activeDownload.lastTime) / 1000;
-      if (elapsed >= 0.5) {
-        const bytesDiff = activeDownload.downloadedBytes - activeDownload.lastBytes;
-        activeDownload.speed = bytesDiff / elapsed;
-        activeDownload.lastTime = now;
-        activeDownload.lastBytes = activeDownload.downloadedBytes;
-      }
-
-      updateDrawerUI();
+async function route() {
+  if (!me.isApproved) return showWaiting();
+  clearTimeout(approvalTimer);
+  const hash = location.hash;
+  const file = hash.match(/^#\/file\/([^/]+)\/view$/);
+  if (file) {
+    const id = decodeURIComponent(file[1]);
+    if (!place) await load('shared', 'root');
+    try {
+      showPreview(items.find(item => item.id === id) || await (await api(`/api/files/${encodeURIComponent(id)}/meta`)).json());
+    } catch (error) {
+      toast(error.message, true);
+      location.hash = '#/folders/root';
     }
-
-    if (activeDownload.state === 'DOWNLOADING' && activeDownload.downloadedBytes >= activeDownload.fileSize) {
-      completeChunkDownload();
-    }
-  } catch (err) {
-    console.error('Download loop error:', err);
-  } finally {
-    activeDownload.isLoopRunning = false;
-  }
-}
-
-function completeChunkDownload() {
-  activeDownload.state = 'COMPLETED';
-  activeDownload.speed = 0;
-  updateDrawerUI();
-
-  try {
-    const finalBlob = new Blob(activeDownload.chunks, { type: activeDownload.mime || 'application/octet-stream' });
-    const blobUrl = URL.createObjectURL(finalBlob);
-    const a = document.createElement('a');
-    a.href = blobUrl;
-    a.download = activeDownload.fileName;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    setTimeout(() => URL.revokeObjectURL(blobUrl), 30000);
-  } catch (err) {
-    console.error('Blob assemble error:', err);
-    window.location.href = '/api/download/' + activeDownload.fileId;
-  }
-}
-
-function pauseChunkDownload() {
-  if (activeDownload.state !== 'DOWNLOADING') return;
-  activeDownload.state = 'PAUSED';
-  if (activeDownload.abortController) {
-    activeDownload.abortController.abort();
-  }
-  activeDownload.speed = 0;
-  updateDrawerUI();
-}
-
-function resumeChunkDownload() {
-  if (activeDownload.state !== 'PAUSED') return;
-  activeDownload.state = 'DOWNLOADING';
-  activeDownload.lastTime = performance.now();
-  activeDownload.lastBytes = activeDownload.downloadedBytes;
-  updateDrawerUI();
-  runDownloadLoop();
-}
-
-function restartChunkDownload() {
-  if (activeDownload.abortController) {
-    activeDownload.abortController.abort();
-  }
-  activeDownload.downloadedBytes = 0;
-  activeDownload.chunks = [];
-  activeDownload.state = 'DOWNLOADING';
-  activeDownload.lastTime = performance.now();
-  activeDownload.lastBytes = 0;
-  activeDownload.speed = 0;
-  updateDrawerUI();
-  runDownloadLoop();
-}
-
-function stopChunkDownload() {
-  activeDownload.state = 'STOPPED';
-  if (activeDownload.abortController) {
-    activeDownload.abortController.abort();
-  }
-  activeDownload.downloadedBytes = 0;
-  activeDownload.chunks = [];
-  activeDownload.speed = 0;
-  updateDrawerUI();
-}
-
-function showDownloadDrawer(show) {
-  const drawer = document.getElementById('downloadDrawer');
-  if (drawer) {
-    drawer.classList.toggle('hidden', !show);
-  }
-}
-
-function updateDrawerUI() {
-  const nameEl = document.getElementById('drawerFileName');
-  const barEl = document.getElementById('downloadProgressBar');
-  const statsEl = document.getElementById('downloadStatsText');
-  const speedEl = document.getElementById('downloadSpeedText');
-  const pauseBtn = document.getElementById('btnPauseResumeDownload');
-  const pauseIcon = document.getElementById('pauseResumeIcon');
-  const pauseLabel = document.getElementById('pauseResumeLabel');
-
-  if (nameEl) nameEl.textContent = activeDownload.fileName || 'Download';
-
-  const total = activeDownload.fileSize || 1;
-  const current = activeDownload.downloadedBytes;
-  const pct = Math.min(100, Math.max(0, (current / total) * 100));
-
-  if (barEl) barEl.style.width = pct.toFixed(1) + '%';
-
-  if (activeDownload.state === 'COMPLETED') {
-    if (statsEl) statsEl.textContent = `Completed (${formatBytes(activeDownload.fileSize)})`;
-    if (speedEl) speedEl.textContent = '100%';
-    if (pauseIcon) pauseIcon.textContent = '✓';
-    if (pauseLabel) pauseLabel.textContent = 'Done';
-    if (pauseBtn) pauseBtn.disabled = true;
-  } else if (activeDownload.state === 'PAUSED') {
-    if (statsEl) statsEl.textContent = `${formatBytes(current)} / ${formatBytes(total)} (${pct.toFixed(0)}%) - Paused`;
-    if (speedEl) speedEl.textContent = 'Paused';
-    if (pauseIcon) pauseIcon.textContent = '▶';
-    if (pauseLabel) pauseLabel.textContent = 'Resume';
-    if (pauseBtn) pauseBtn.disabled = false;
-  } else if (activeDownload.state === 'STOPPED') {
-    if (statsEl) statsEl.textContent = 'Download stopped';
-    if (speedEl) speedEl.textContent = '0 B/s';
-    if (pauseIcon) pauseIcon.textContent = '▶';
-    if (pauseLabel) pauseLabel.textContent = 'Resume';
-    if (pauseBtn) pauseBtn.disabled = true;
-  } else if (activeDownload.state === 'DOWNLOADING') {
-    if (statsEl) statsEl.textContent = `${formatBytes(current)} / ${formatBytes(total)} (${pct.toFixed(1)}%)`;
-    if (speedEl) speedEl.textContent = formatBytes(activeDownload.speed) + '/s';
-    if (pauseIcon) pauseIcon.textContent = '⏸';
-    if (pauseLabel) pauseLabel.textContent = 'Pause';
-    if (pauseBtn) pauseBtn.disabled = false;
-  }
-}
-
-// Search filtering
-function handleSearch(term) {
-  term = (term || '').trim().toLowerCase();
-  const clearBtn = document.getElementById('btnClearSearch');
-
-  if (!term) {
-    clearBtn.classList.add('hidden');
-    currentFolders = [...allFolders];
-    currentFiles = [...allFiles];
-  } else {
-    clearBtn.classList.remove('hidden');
-    currentFolders = allFolders.filter(f => f.name.toLowerCase().includes(term));
-    currentFiles = allFiles.filter(f => f.name.toLowerCase().includes(term));
-  }
-  renderContent();
-}
-
-function escapeHtml(str) {
-  if (!str) return '';
-  return str.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-}
-
-// Event Listeners
-window.addEventListener('hashchange', parseRoute);
-
-document.getElementById('btnCloseModal')?.addEventListener('click', () => closePreviewModal(true));
-window.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape') {
-    closePreviewModal(true);
-  }
-});
-
-document.getElementById('btnPauseResumeDownload')?.addEventListener('click', () => {
-  if (activeDownload.state === 'DOWNLOADING') {
-    pauseChunkDownload();
-  } else if (activeDownload.state === 'PAUSED') {
-    resumeChunkDownload();
-  }
-});
-
-document.getElementById('btnRestartDownload')?.addEventListener('click', () => {
-  restartChunkDownload();
-});
-
-document.getElementById('btnCancelDownload')?.addEventListener('click', () => {
-  stopChunkDownload();
-});
-
-document.getElementById('btnCloseDrawer')?.addEventListener('click', () => {
-  showDownloadDrawer(false);
-});
-
-// View Toggle
-document.getElementById('btnViewToggle')?.addEventListener('click', () => {
-  isListView = !isListView;
-  document.getElementById('iconGridView').classList.toggle('hidden', isListView);
-  document.getElementById('iconListView').classList.toggle('hidden', !isListView);
-  renderContent();
-});
-
-// Refresh button
-document.getElementById('btnRefresh')?.addEventListener('click', () => {
-  if (currentMode === 'device') {
-    loadDeviceFolder(currentDevicePath || '');
-  } else {
-    loadFolder(currentFolderId || 'root');
-  }
-});
-
-// Search input
-const searchInput = document.getElementById('searchInput');
-searchInput?.addEventListener('input', (e) => {
-  handleSearch(e.target.value);
-});
-document.getElementById('btnClearSearch')?.addEventListener('click', () => {
-  searchInput.value = '';
-  handleSearch('');
-  searchInput.focus();
-});
-
-// Home Logo button
-document.getElementById('btnLogoHome')?.addEventListener('click', () => {
-  window.location.hash = '#/folders/root';
-});
-
-// Logout
-document.getElementById('btnLogout')?.addEventListener('click', async () => {
-  try { await fetch('/api/logout', { method: 'POST' }); } catch (ignore) {}
-  window.location.href = '/login';
-});
-
-// Mobile Sidebar Toggle and Backdrop Handlers
-function setSidebarOpen(open) {
-  const sidebar = document.getElementById('driveSidebar');
-  const backdrop = document.getElementById('sidebarBackdrop');
-  if (sidebar) sidebar.classList.toggle('open', open);
-  if (backdrop) backdrop.classList.toggle('active', open);
-}
-
-document.getElementById('btnToggleSidebar')?.addEventListener('click', () => {
-  const sidebar = document.getElementById('driveSidebar');
-  const isOpen = sidebar && sidebar.classList.contains('open');
-  setSidebarOpen(!isOpen);
-});
-
-document.getElementById('btnCloseSidebar')?.addEventListener('click', () => {
-  setSidebarOpen(false);
-});
-
-document.getElementById('sidebarBackdrop')?.addEventListener('click', () => {
-  setSidebarOpen(false);
-});
-
-document.getElementById('navMyDrive')?.addEventListener('click', () => setSidebarOpen(false));
-document.getElementById('navDeviceStorage')?.addEventListener('click', () => setSidebarOpen(false));
-
-// ===== Admin & Multi-File Operations =====
-
-async function uploadMultipleFiles(fileList) {
-  const files = Array.from(fileList || []);
-  if (files.length === 0) return;
-
-  const canWrite = currentUser.isAdmin && (currentMode === 'device' || (currentFolderId && currentFolderId !== 'root'));
-  if (!canWrite) {
-    alert('Please open a folder (or Device Storage) as Admin to upload files.');
     return;
   }
-
-  const drawer = document.getElementById('uploadDrawer');
-  const titleEl = document.getElementById('uploadDrawerTitle');
-  const barEl = document.getElementById('uploadProgressBar');
-  const statsEl = document.getElementById('uploadStatsText');
-  const pctEl = document.getElementById('uploadPercentText');
-
-  drawer?.classList.remove('hidden');
-
-  for (let i = 0; i < files.length; i++) {
-    const file = files[i];
-    titleEl.textContent = 'Uploading: ' + file.name;
-    statsEl.textContent = `File ${i + 1} of ${files.length}`;
-    pctEl.textContent = '0%';
-    barEl.style.width = '0%';
-
-    const url = currentMode === 'device'
-      ? `/api/admin/fs/upload?path=${encodeURIComponent(currentDevicePath || '')}&filename=${encodeURIComponent(file.name)}`
-      : `/api/upload/${encodeURIComponent(currentFolderId)}?filename=${encodeURIComponent(file.name)}`;
-
-    await new Promise((resolve) => {
-      const xhr = new XMLHttpRequest();
-      xhr.open('POST', url, true);
-      xhr.upload.onprogress = (e) => {
-        if (e.lengthComputable && e.total > 0) {
-          const pct = Math.round((e.loaded / e.total) * 100);
-          barEl.style.width = pct + '%';
-          pctEl.textContent = pct + '%';
-        }
-      };
-      xhr.onload = () => {
-        if (xhr.status === 401) window.location.href = '/login';
-        barEl.style.width = '100%';
-        pctEl.textContent = '100%';
-        resolve();
-      };
-      xhr.onerror = () => resolve();
-      xhr.send(file);
-    });
-  }
-
-  titleEl.textContent = `Uploaded ${files.length} file(s)`;
-  setTimeout(() => drawer?.classList.add('hidden'), 2000);
-  if (currentMode === 'device') {
-    loadDeviceFolder(currentDevicePath || '');
-  } else {
-    loadFolder(currentFolderId || 'root');
-  }
+  closePreview();
+  const device = hash.match(/^#\/device\/?(.*)$/);
+  const folder = hash.match(/^#\/folders\/([^/]+)$/);
+  const mode = device && me.isAdmin ? 'device' : 'shared';
+  const key = mode === 'device' ? decodeURIComponent(device[1]) : folder ? decodeURIComponent(folder[1]) : 'root';
+  // Closing a preview returns to the folder that is already on screen.
+  if (place && place.mode === mode && place.key === key && !$('items').hidden) return;
+  load(mode, key);
 }
 
-async function downloadSelectedAsZip() {
-  if (selectedKeys.size === 0) {
-    alert('Select one or more files first.');
-    return;
-  }
-  const keys = Array.from(selectedKeys);
-  if (keys.length === 1) {
-    const singleFile = currentFiles.find(f => getItemKey(f) === keys[0]);
-    if (singleFile) {
-      downloadFileNative(singleFile);
-      return;
-    }
-  }
+// --- Wiring ----------------------------------------------------------------------------------
 
-  const endpoint = currentMode === 'device' ? '/api/admin/fs/download-zip' : '/api/download-zip';
-  const payload = currentMode === 'device' ? { paths: keys } : { ids: keys };
-
-  try {
-    const btn = document.getElementById('btnDownloadSelected');
-    if (btn) { btn.disabled = true; btn.textContent = 'Preparing ZIP...'; }
-    const res = await api(endpoint, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload)
-    });
-    const blob = await res.blob();
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = currentMode === 'device' ? 'WiShare-device-files.zip' : 'WiShare-files.zip';
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    setTimeout(() => URL.revokeObjectURL(url), 10000);
-  } catch (e) {
-    alert('Download failed: ' + e.message);
-  } finally {
-    const btn = document.getElementById('btnDownloadSelected');
-    if (btn) { btn.disabled = false; btn.textContent = 'Download ZIP'; }
-  }
-}
-
-async function promptCreateFolder() {
-  const name = prompt('Enter new folder name:');
-  if (!name || !name.trim()) return;
-  try {
-    if (currentMode === 'device') {
-      await api('/api/admin/fs/mkdir', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ path: currentDevicePath || '', name: name.trim() })
-      });
-      loadDeviceFolder(currentDevicePath || '');
-    } else {
-      await api('/api/folders/' + encodeURIComponent(currentFolderId) + '/mkdir', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: name.trim() })
-      });
-      loadFolder(currentFolderId);
-    }
-  } catch (e) {
-    alert('Failed to create folder: ' + e.message);
-  }
-}
-
-async function promptRenameItem(item) {
-  const newName = prompt('Rename "' + item.name + '" to:', item.name);
-  if (!newName || !newName.trim() || newName.trim() === item.name) return;
-  try {
-    if (currentMode === 'device') {
-      await api('/api/admin/fs/rename', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ path: item.path, name: newName.trim() })
-      });
-      loadDeviceFolder(currentDevicePath || '');
-    } else {
-      await api('/api/files/' + encodeURIComponent(item.id) + '/rename', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: newName.trim() })
-      });
-      loadFolder(currentFolderId);
-    }
-  } catch (e) {
-    alert('Rename failed: ' + e.message);
-  }
-}
-
-async function confirmDeleteItem(item) {
-  if (!confirm('Delete "' + item.name + '"? This cannot be undone.')) return;
-  try {
-    if (currentMode === 'device') {
-      await api('/api/admin/fs/delete', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ path: item.path })
-      });
-      loadDeviceFolder(currentDevicePath || '');
-    } else {
-      await api('/api/files/' + encodeURIComponent(item.id) + '/delete', { method: 'POST' });
-      loadFolder(currentFolderId);
-    }
-  } catch (e) {
-    alert('Delete failed: ' + e.message);
-  }
-}
-
-async function deleteSelectedItems() {
-  if (selectedKeys.size === 0) return;
-  if (!confirm('Delete ' + selectedKeys.size + ' selected item(s)? This cannot be undone.')) return;
-  const keys = Array.from(selectedKeys);
-  try {
-    if (currentMode === 'device') {
-      await api('/api/admin/fs/delete', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ paths: keys })
-      });
-      isSelectionMode = false;
-      selectedKeys.clear();
-      loadDeviceFolder(currentDevicePath || '');
-    } else {
-      for (const id of keys) {
-        await api('/api/files/' + encodeURIComponent(id) + '/delete', { method: 'POST' });
-      }
-      isSelectionMode = false;
-      selectedKeys.clear();
-      loadFolder(currentFolderId);
-    }
-  } catch (e) {
-    alert('Delete failed: ' + e.message);
-  }
-}
-
-// Wire Admin & Selection Controls
-document.getElementById('btnUploadFiles')?.addEventListener('click', () => {
-  document.getElementById('multiFileInput')?.click();
+window.addEventListener('hashchange', route);
+$('skipLink').onclick = event => { event.preventDefault(); $('main').focus(); };
+$('previewClose').onclick = leavePreview;
+$('search').oninput = () => { if (place) render(); };
+$('refresh').onclick = reload;
+$('select').onclick = () => { setSelecting(!selecting); render(); };
+$('selectAll').onclick = () => { selected = new Set(visibleItems().map(keyOf)); updateSelection(); render(); };
+$('downloadSelected').onclick = () => downloadZip(selectedItems());
+$('deleteSelected').onclick = () => remove(selectedItems());
+$('renameSelected').onclick = () => rename(selectedItems()[0]);
+$('newFolder').onclick = createFolder;
+$('upload').onclick = () => $('fileInput').click();
+$('fileInput').onchange = event => { upload(event.target.files); event.target.value = ''; };
+$('viewToggle').onclick = () => {
+  grid = !grid;
+  localStorage.setItem('view', grid ? 'grid' : 'list');
+  updateActions();
+  render();
+};
+$('signOut').onclick = async () => {
+  try { await api('/api/logout', {}); } catch { /* signing out locally is still right */ }
+  location.href = '/login';
+};
+$('main').addEventListener('dragover', event => {
+  if (!place?.canUpload || !event.dataTransfer.types.includes('Files')) return;
+  event.preventDefault();
+  $('main').classList.add('drop-target');
 });
-document.getElementById('multiFileInput')?.addEventListener('change', (e) => {
-  if (e.target.files && e.target.files.length > 0) {
-    uploadMultipleFiles(e.target.files);
-    e.target.value = '';
-  }
-});
-document.getElementById('btnCloseUploadDrawer')?.addEventListener('click', () => {
-  document.getElementById('uploadDrawer')?.classList.add('hidden');
-});
-document.getElementById('btnNewFolder')?.addEventListener('click', promptCreateFolder);
-
-document.getElementById('btnSelectMode')?.addEventListener('click', () => {
-  isSelectionMode = !isSelectionMode;
-  if (!isSelectionMode) selectedKeys.clear();
-  updateSelectionBar();
-  renderContent();
-});
-document.getElementById('btnClearSelection')?.addEventListener('click', () => {
-  isSelectionMode = false;
-  selectedKeys.clear();
-  updateSelectionBar();
-  renderContent();
-});
-document.getElementById('btnSelectAll')?.addEventListener('click', () => {
-  currentFolders.forEach(f => selectedKeys.add(getItemKey(f)));
-  currentFiles.forEach(f => selectedKeys.add(getItemKey(f)));
-  updateSelectionBar();
-  renderContent();
-});
-document.getElementById('btnDownloadSelected')?.addEventListener('click', downloadSelectedAsZip);
-document.getElementById('btnDeleteSelected')?.addEventListener('click', deleteSelectedItems);
-
-// Drag & Drop multi-file upload
-const contentScroll = document.getElementById('contentScroll');
-contentScroll?.addEventListener('dragover', (e) => {
-  if (!currentUser.isAdmin) return;
-  if (currentMode !== 'device' && (!currentFolderId || currentFolderId === 'root')) return;
-  e.preventDefault();
-  contentScroll.classList.add('drag-over');
-});
-contentScroll?.addEventListener('dragleave', () => {
-  contentScroll.classList.remove('drag-over');
-});
-contentScroll?.addEventListener('drop', (e) => {
-  contentScroll.classList.remove('drag-over');
-  if (!currentUser.isAdmin) return;
-  if (currentMode !== 'device' && (!currentFolderId || currentFolderId === 'root')) return;
-  e.preventDefault();
-  if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length > 0) {
-    uploadMultipleFiles(e.dataTransfer.files);
-  }
+$('main').addEventListener('dragleave', event => { if (!$('main').contains(event.relatedTarget)) $('main').classList.remove('drop-target'); });
+$('main').addEventListener('drop', event => {
+  if (!place?.canUpload) return;
+  event.preventDefault();
+  $('main').classList.remove('drop-target');
+  upload(event.dataTransfer.files);
 });
 
-// Load user profile and start
-(async () => {
-  try {
-    const res = await api('/api/me');
-    const u = await res.json();
-    currentUser = u;
-    const uname = u.username || u.userId || 'User';
-    document.getElementById('userName').textContent = uname;
-    document.getElementById('avatarInitial').textContent = uname.charAt(0).toUpperCase();
-    if (u.isAdmin) {
-      document.getElementById('adminRoleBadge')?.classList.remove('hidden');
-      document.getElementById('navDeviceStorage')?.classList.remove('hidden');
-    }
-    updateAdminToolbar();
-  } catch (ignore) {}
-
-  parseRoute();
-})();
+refreshMe().then(route).catch(error => showState({ iconName: 'wait', title: 'Can’t connect', text: error.message, action: 'Try again', onAction: () => location.reload() }));

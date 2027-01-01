@@ -10,8 +10,8 @@ android {
         applicationId 'com.localshare'
         minSdk 26
         targetSdk 34
-        versionCode 1
-        versionName "1.0.0"
+        versionCode 2
+        versionName "2.0.0"
 
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -38,6 +38,9 @@ android {
     }
 }
 
+// Kotlin brings these annotations in, but app/src/main/java/org already has them, and a release build refuses duplicates.
+configurations.implementation { exclude group: 'org.jetbrains', module: 'annotations' }
+
 dependencies {
     implementation 'androidx.core:core-ktx:1.12.0'
     implementation 'androidx.appcompat:appcompat:1.6.1'
@@ -52,4 +55,9 @@ dependencies {
     implementation 'androidx.startup:startup-runtime:1.1.1'
     implementation 'androidx.profileinstaller:profileinstaller:1.3.1'
     implementation 'com.journeyapps:zxing-android-embedded:4.3.0'
+    // 1.0.0, which other libraries pull in, resolves every file in a shared folder to the folder itself.
+    implementation 'androidx.documentfile:documentfile:1.0.1'
+
+    androidTestImplementation 'androidx.test:runner:1.5.2'
+    androidTestImplementation 'androidx.test.ext:junit:1.1.5'
 }

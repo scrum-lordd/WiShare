@@ -45,16 +45,19 @@ WiShare is more than a file-transfer tool. It combines **file sharing, access co
 - 🗂️ Select **files and folders** (Android Storage Access Framework)
 - 🔲 **QR code** and sharing URL, so no typing IP addresses
 - 💻 Browser interface for visitors, with no app needed on their device
+- 🖼️ **Previews** for images, video, audio, PDF and text
+- 📦 Download several files as one ZIP
 
 </td>
 <td width="50%" valign="top">
 
 ### 🔐 Access control
 - 🔑 Visitor **login and registration**
-- 📨 **Access requests** from visitors
+- 📨 **Access requests** from visitors, with a notification on the phone
 - ✅ Owner **approve / reject** workflow
 - ↩️ **Revoke** permissions at any time
-- 🛡️ Permissions checked **on the server side**
+- 🛡️ Permissions checked **on the server side**, denied unless granted, for HTTP and FTP alike
+- 🎚️ Access levels per person and item: none, view and download, or upload too
 
 </td>
 </tr>
@@ -175,7 +178,7 @@ flowchart TB
 
 ## 🖼️ Screenshots
 
-> 📌 **Replace the placeholders** with real screenshots. Put your images in `docs/screenshots/` and update the paths.
+> These show version 1.0.0. The interface has been redesigned since.
 
 <div align="center">
 
@@ -215,14 +218,17 @@ flowchart TB
 WiShare is built around these principles:
 
 - 🔐 Authentication **before** protected access, and a share URL alone is never enough
-- 🧂 Passwords are **never stored in plain text**
+- 🧂 Passwords are stored only as salted PBKDF2 hashes, **never in plain text**. Databases from older versions are cleaned on first start
+- 🚫 **Default deny**: without an explicit permission there is no access, and revoking applies to files inside a folder too. "No access" is remembered if you share the item again or approve the person again
 - 🎲 Random, unpredictable sharing identifiers
-- ⏱️ Session expiry, access revocation and user blocking
+- ⏱️ Session expiry, sign-in attempts limited per device and per account across HTTP and FTP, access revocation and user blocking
 - 🧭 Protection against file and directory traversal, and validation of uploaded files
 - 👥 Separation between **owner, admin and visitor** permissions
 - 🧾 Accurate activity logging
 
-> ⚠️ **Note:** HTTP and FTP do **not** encrypt traffic by themselves. WiShare is intended for **trusted local networks**. Avoid sharing sensitive files over untrusted Wi-Fi.
+> ⚠️ **Note:** HTTP traffic is **not encrypted**, and neither is FTP by default. Anyone on the same network could read passwords and files in transit. Use WiShare on **trusted local networks** and choose a password you don't use elsewhere.
+>
+> FTP can optionally require explicit TLS (FTPS). The certificate is self-signed, so FTP clients show a warning and cannot prove they reached the right phone.
 
 ---
 
@@ -237,18 +243,29 @@ WiShare is built around these principles:
 
 ### Build from source
 
-**Requirements:** Android Studio and an Android device or emulator.
+**Requirements:** JDK 17 or newer, and the Android SDK with platform 34 (Android Studio installs both). The app runs on Android 8.0 and later.
 
 ```bash
-# 1. Clone the repository
-https://github.com/scrum-lordd/WiShare.git
-
-# 2. Open the folder in Android Studio and let Gradle sync
-
-# 3. Run on a device or emulator (Run ▶)
+git clone https://github.com/scrum-lordd/WiShare.git
+cd WiShare
+./gradlew assembleDebug        # Windows: gradlew.bat assembleDebug
 ```
 
-> To build a release APK: **Build → Generate Signed App Bundle / APK → APK → release**, using your own keystore.
+If Gradle can't find the SDK, open the folder once in Android Studio or set `ANDROID_HOME`. The APK is written to `app/build/outputs/apk/debug/`.
+
+Run the security and migration tests on an emulator or a spare device. **They delete WiShare's users and shares on it:**
+
+```bash
+./gradlew connectedDebugAndroidTest
+```
+
+> To build a release APK: **Build → Generate Signed App Bundle / APK → APK → release**. Never commit the keystore.
+>
+> **Updates must be signed with the same key as version 1.0.0.** Android refuses an update signed with any other key, and uninstalling first deletes WiShare's accounts, shares and permissions. The certificate's SHA-256 fingerprint must be:
+>
+> `dad6cb2bfe9d72eb5f7e457bf0b82ebef2f98a8fce8a36496907780d4ffd0a39`
+>
+> Check it before publishing with `apksigner verify --print-certs <file>.apk`. If that key is lost, existing installations cannot be updated.
 
 ### Using WiShare
 
@@ -257,7 +274,7 @@ https://github.com/scrum-lordd/WiShare.git
 3. Show the **QR code** or share the **link**, for example `http://<phone-ip>:<port>`.
 4. Make sure the visitor's device is on the **same network**.
 5. Review incoming **access requests** and approve or reject them.
-6. Watch the **dashboard and logs**, and manage users from **Settings → User Manager**.
+6. Watch the **dashboard and activity log**, and manage users from **Settings**.
 
 ---
 
@@ -265,26 +282,26 @@ https://github.com/scrum-lordd/WiShare.git
 
 **✅ Implemented**
 
-- [x] Android application (Java) with local SQLite database
-- [x] HTTP file-sharing server
-- [x] FTP support
-- [x] File and folder selection
-- [x] QR code generation
-- [x] Visitor authentication
-- [x] Access request and approval system
+- [x] Android application (Java) with local SQLite database, light and dark theme
+- [x] HTTP file-sharing server and browser interface
+- [x] FTP server (download only)
+- [x] File and folder selection, QR code and link
+- [x] Visitor accounts, access requests, approval and revocation
+- [x] Notifications for access requests, with approve and reject actions
+- [x] Image, video, audio, PDF and text previews
 - [x] Admin account with file create / upload / rename / delete
-- [x] Server Metrics & Load dashboard and Downloads Per Day chart
-- [x] Logs section
-- [x] User Manager (Device Info, Download Stats, Recent Transfers, Account Actions)
+- [x] Dashboard, downloads-per-day chart, activity log and user management
 
-**🔭 Planned (not implemented yet)**
+**🟡 Partly implemented**
 
-- [ ] 💬 Real-time chat between visitors and owner (WebSocket)
-- [ ] 🔔 Real-time notifications
-- [ ] 📈 More advanced analytics
-- [ ] 🛡️ Further security and performance improvements
-- [ ] 📁 Additional file-management capabilities
-- [ ] 🔍 File previews and a smoother transfer experience
+- [ ] FTPS: works, with a self-signed certificate that changes when the app restarts
+- [ ] Video playback: depends on the formats the visitor's browser supports; other files open in VLC through a temporary link
+
+**🔭 Planned**
+
+- [ ] Real-time chat between visitors and owner
+- [ ] More advanced analytics
+- [ ] Encrypted HTTP (HTTPS)
 
 ---
 
@@ -337,7 +354,7 @@ Suggestions and bug reports are welcome. Open an **issue** to discuss a change, 
 
 ## 📄 License
 
-Add a `LICENSE` file to choose how others may use this project, then mention it here.
+This repository does not include a license yet, so no permission to reuse the code has been given. Contact the team if you want to use it.
 
 ---
 

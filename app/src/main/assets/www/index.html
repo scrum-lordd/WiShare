@@ -1,330 +1,115 @@
 <!doctype html>
 <html lang="en">
-
 <head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover" />
-  <title>WiShare — Fast, Private File Sharing</title>
-  <meta name="theme-color" content="#080d1c" />
-  <link rel="icon" type="image/png" href="/static/wishare-icon.png" />
-  <link rel="stylesheet" href="/static/styles.css" />
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>WiShare</title>
+  <link rel="icon" type="image/png" href="/static/wishare-icon.png">
+  <link rel="stylesheet" href="/static/styles.css">
 </head>
-
 <body>
-  <div class="drive-app">
-    <!-- WiShare Navigation -->
-    <header class="drive-topbar">
-      <div class="topbar-left">
-        <button id="btnToggleSidebar" class="btn-sidebar-toggle" aria-label="Toggle navigation menu" title="Main menu">
-          <svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor">
-            <path d="M3 18h18v-2H3v2zm0-5h18v-2H3v2zm0-7v2h18V6H3z" />
-          </svg>
-        </button>
-        <div class="drive-logo-wrap" id="btnLogoHome" title="WiShare home">
-          <img class="drive-logo-svg" src="/static/wishare-icon.png" alt="WiShare" />
-          <span class="drive-brand-text">WiShare</span>
-        </div>
-      </div>
+  <svg hidden>
+    <symbol id="i-search" viewBox="0 0 24 24"><path d="M15.5 14h-.79l-.28-.27a6.5 6.5 0 1 0-.7.7l.27.28v.79l5 5L20.5 19l-5-5zm-6 0a4.5 4.5 0 1 1 0-9 4.5 4.5 0 0 1 0 9z"/></symbol>
+    <symbol id="i-folder" viewBox="0 0 24 24"><path d="M10 4H4a2 2 0 0 0-2 2v12c0 1.1.9 2 2 2h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-8l-2-2z"/></symbol>
+    <symbol id="i-file" viewBox="0 0 24 24"><path d="M6 2a2 2 0 0 0-2 2v16c0 1.1.9 2 2 2h12a2 2 0 0 0 2-2V8l-6-6H6zm7 7V3.5L18.5 9H13z"/></symbol>
+    <symbol id="i-image" viewBox="0 0 24 24"><path d="M21 19V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14c0 1.1.9 2 2 2h14a2 2 0 0 0 2-2zM8.5 13.5l2.5 3 3.5-4.5 4.5 6H5l3.5-4.5z"/></symbol>
+    <symbol id="i-video" viewBox="0 0 24 24"><path d="M17 10.5V7a1 1 0 0 0-1-1H4a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-3.5l4 4v-11l-4 4z"/></symbol>
+    <symbol id="i-audio" viewBox="0 0 24 24"><path d="M12 3v10.55A4 4 0 1 0 14 17V7h4V3h-6z"/></symbol>
+    <symbol id="i-text" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16c0 1.1.9 2 2 2h12a2 2 0 0 0 2-2V8l-6-6zm2 16H8v-2h8v2zm0-4H8v-2h8v2zm-3-5V3.5L18.5 9H13z"/></symbol>
+    <symbol id="i-zip" viewBox="0 0 24 24"><path d="M20 6h-8l-2-2H4a2 2 0 0 0-2 2v12c0 1.1.9 2 2 2h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2zm-2 6h-2v2h2v2h-2v2h-2v-2h2v-2h-2v-2h2v-2h-2V8h2v2h2v2z"/></symbol>
+    <symbol id="i-download" viewBox="0 0 24 24"><path d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z"/></symbol>
+    <symbol id="i-upload" viewBox="0 0 24 24"><path d="M9 16h6v-6h4l-7-7-7 7h4v6zm-4 2h14v2H5v-2z"/></symbol>
+    <symbol id="i-newfolder" viewBox="0 0 24 24"><path d="M20 6h-8l-2-2H4a2 2 0 0 0-2 2v12c0 1.1.9 2 2 2h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2zm-1 8h-3v3h-2v-3h-3v-2h3V9h2v3h3v2z"/></symbol>
+    <symbol id="i-edit" viewBox="0 0 24 24"><path d="M3 17.25V21h3.75L17.8 9.94l-3.75-3.75L3 17.25zM20.7 7.04a1 1 0 0 0 0-1.41l-2.34-2.34a1 1 0 0 0-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z"/></symbol>
+    <symbol id="i-delete" viewBox="0 0 24 24"><path d="M6 19c0 1.1.9 2 2 2h8a2 2 0 0 0 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="M19 6.4 17.6 5 12 10.6 6.4 5 5 6.4l5.6 5.6L5 17.6 6.4 19l5.6-5.6 5.6 5.6 1.4-1.4-5.6-5.6L19 6.4z"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M17.65 6.35A8 8 0 1 0 19.73 14h-2.08A6 6 0 1 1 12 6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z"/></symbol>
+    <symbol id="i-grid" viewBox="0 0 24 24"><path d="M4 11h7V4H4v7zm0 9h7v-7H4v7zm9 0h7v-7h-7v7zm0-16v7h7V4h-7z"/></symbol>
+    <symbol id="i-list" viewBox="0 0 24 24"><path d="M4 7h16V5H4v2zm0 6h16v-2H4v2zm0 6h16v-2H4v2z"/></symbol>
+    <symbol id="i-signout" viewBox="0 0 24 24"><path d="m17 7-1.4 1.4L18.2 11H8v2h10.2l-2.6 2.6L17 17l5-5-5-5zM4 5h8V3H4a2 2 0 0 0-2 2v14c0 1.1.9 2 2 2h8v-2H4V5z"/></symbol>
+    <symbol id="i-wait" viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 18a8 8 0 1 1 0-16 8 8 0 0 1 0 16zm.5-13H11v6l5.2 3.2.8-1.3-4.5-2.7V7z"/></symbol>
+    <symbol id="i-prev" viewBox="0 0 24 24"><path d="M15.4 7.4 14 6l-6 6 6 6 1.4-1.4-4.6-4.6 4.6-4.6z"/></symbol>
+    <symbol id="i-next" viewBox="0 0 24 24"><path d="M10 6 8.6 7.4l4.6 4.6-4.6 4.6L10 18l6-6-6-6z"/></symbol>
+  </svg>
 
-      <!-- Center Search Bar (WiShare) -->
-      <div class="topbar-center">
-        <div class="drive-search-box">
-          <svg class="search-icon" viewBox="0 0 24 24" width="20" height="20">
-            <path
-              d="M15.5 14h-.79l-.28-.27A6.471 6.471 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"
-              fill="currentColor" />
-          </svg>
-          <input type="text" id="searchInput" placeholder="Search your files" autocomplete="off" />
-          <button id="btnClearSearch" class="btn-clear-search hidden" title="Clear search">✕</button>
-        </div>
-      </div>
-
-      <!-- Topbar Right Profile & Logout -->
-      <div class="topbar-right">
-        <span id="adminRoleBadge" class="admin-role-badge hidden">ADMIN</span>
-        <div class="user-profile-badge" id="userBadge" title="Account">
-          <span class="avatar-initial" id="avatarInitial">U</span>
-          <span class="user-name-text" id="userName">User</span>
-        </div>
-        <button id="btnLogout" class="btn-drive-logout" title="Sign out">
-          <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor">
-            <path
-              d="M17 7l-1.41 1.41L18.17 11H8v2h10.17l-2.58 2.58L17 17l5-5zM4 5h8V3H4c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h8v-2H4V5z" />
-          </svg>
-          <span>Logout</span>
-        </button>
-      </div>
-    </header>
-
-    <!-- App Body (Sidebar + Content) -->
-    <div class="drive-body">
-      <!-- Backdrop for mobile drawer -->
-      <div id="sidebarBackdrop" class="sidebar-backdrop"></div>
-
-      <!-- Left Sidebar -->
-      <aside class="drive-sidebar" id="driveSidebar">
-        <!-- Mobile Drawer Top Bar -->
-        <div class="sidebar-mobile-header">
-          <div class="sidebar-mobile-title">
-            <img class="drive-logo-svg" src="/static/wishare-icon.png" alt="WiShare" />
-            <span class="drive-brand-text">WiShare</span>
-          </div>
-          <button id="btnCloseSidebar" class="btn-sidebar-close" aria-label="Close menu" title="Close">✕</button>
-        </div>
-
-        <!-- Google New Button (Replica Pill) -->
-        <div class="new-btn-wrap">
-          <div class="drive-new-btn" id="sidebarNewBtn" title="Local Drive Ready">
-            <svg viewBox="0 0 36 36" width="28" height="28">
-              <path fill="#4285F4" d="M16 16v14h4V20z" />
-              <path fill="#34A853" d="M30 16H20l-4 4h14z" />
-              <path fill="#FBBC05" d="M6 16h10l4-4H6z" />
-              <path fill="#EA4335" d="M20 16V6h-4v10z" />
-              <path fill="none" d="M0 0h36v36H0z" />
-            </svg>
-            <span>WiShare</span>
-          </div>
-        </div>
-
-        <!-- Sidebar Navigation Items -->
-        <nav class="drive-nav">
-          <a href="#/folders/root" class="nav-item active" id="navMyDrive">
-            <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor">
-              <path
-                d="M19 2H5c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zm0 18H5V4h14v16zM6 16h12v2H6zm0-4h12v2H6zm0-4h12v2H6z" />
-            </svg>
-            <span>My Files</span>
-          </a>
-          <a href="#/device/" class="nav-item hidden" id="navDeviceStorage">
-            <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor">
-              <path d="M17 1.01L7 1c-1.1 0-2 .9-2 2v18c0 1.1.9 2 2 2h10c1.1 0 2-.9 2-2V3c0-1.1-.9-1.99-2-1.99zM17 19H7V5h10v14z"/>
-            </svg>
-            <span>Device Storage</span>
-          </a>
-          <div class="nav-divider"></div>
-        </nav>
-
-        <!-- Bottom Local Network Status -->
-        <div class="sidebar-storage-box">
-          <div class="storage-title">
-            <svg viewBox="0 0 24 24" width="18" height="18" fill="#5f6368">
-              <path
-                d="M19.35 10.04C18.67 6.59 15.64 4 12 4 9.11 4 6.6 5.64 5.35 8.04 2.34 8.36 0 10.91 0 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96zM19 18H6c-2.21 0-4-1.79-4-4 0-2.05 1.53-3.76 3.56-3.97l1.07-.11.5-.95C8.08 7.14 9.94 6 12 6c2.62 0 4.88 1.86 5.39 4.43l.3 1.5 1.53.11c1.56.1 2.78 1.41 2.78 2.96 0 1.65-1.35 3-3 3z" />
-            </svg>
-            <span>Direct Wi-Fi Link</span>
-          </div>
-          <div class="storage-meter">
-            <div class="storage-meter-fill"></div>
-          </div>
-          <div class="storage-caption">High-Speed Local Transfer</div>
-        </div>
-      </aside>
-
-      <!-- Main Workspace -->
-      <main class="drive-main">
-        <!-- Main Breadcrumbs & Action Toolbar -->
-        <div class="drive-main-header">
-          <div class="drive-breadcrumbs" id="breadcrumbsContainer">
-            <!-- Dynamically populated breadcrumb chips -->
-          </div>
-
-          <!-- Toolbar actions (Upload, New Folder, Select, View switcher, Refresh) -->
-          <div class="drive-actions-toolbar">
-            <input type="file" id="multiFileInput" multiple class="hidden" />
-            <button id="btnUploadFiles" class="drive-action-pill hidden" title="Upload one or more files">
-              <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor">
-                <path d="M9 16h6v-6h4l-7-7-7 7h4zm-4 2h14v2H5z"/>
-              </svg>
-              <span>Upload</span>
-            </button>
-            <button id="btnNewFolder" class="drive-action-pill secondary hidden" title="Create new folder">
-              <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor">
-                <path d="M20 6h-8l-2-2H4c-1.11 0-1.99.89-1.99 2L2 18c0 1.11.89 2 2 2h16c1.11 0 2-.89 2-2V8c0-1.11-.89-2-2-2zm-1 8h-3v3h-2v-3h-3v-2h3V9h2v3h3v2z"/>
-              </svg>
-              <span>New Folder</span>
-            </button>
-            <button id="btnSelectMode" class="drive-action-pill secondary" title="Select multiple files">
-              <span>Select</span>
-            </button>
-            <button id="btnViewToggle" class="drive-tool-btn" title="Toggle List/Grid View">
-              <svg id="iconGridView" viewBox="0 0 24 24" width="20" height="20" fill="currentColor">
-                <path d="M4 11h5V5H4v6zm0 7h5v-6H4v6zm6 0h5v-6h-5v6zm6 0h5v-6h-5v6zm-6-7h5V5h-5v6zm6-6v6h5V5h-5z" />
-              </svg>
-              <svg id="iconListView" class="hidden" viewBox="0 0 24 24" width="20" height="20" fill="currentColor">
-                <path d="M4 14h4v-4H4v4zm0 5h4v-4H4v4zM4 9h4V5H4v4zm5 5h12v-4H9v4zm0 5h12v-4H9v4zM9 5v4h12V5H9z" />
-              </svg>
-            </button>
-            <button id="btnRefresh" class="drive-tool-btn" title="Refresh files">
-              <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor">
-                <path
-                  d="M17.65 6.35C16.2 4.9 14.21 4 12 4c-4.42 0-7.99 3.58-7.99 8s3.57 8 7.99 8c3.73 0 6.84-2.55 7.73-6h-2.08c-.82 2.33-3.04 4-5.65 4-3.31 0-6-2.69-6-6s2.69-6 6-6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z" />
-              </svg>
-            </button>
-          </div>
-        </div>
-
-        <!-- Multi-select Action Bar -->
-        <div id="selectionBar" class="selection-bar hidden">
-          <div class="selection-bar-left">
-            <span id="selectionCountText">0 selected</span>
-            <button id="btnSelectAll" class="btn-sel-link">Select All</button>
-          </div>
-          <div class="selection-bar-right">
-            <button id="btnDownloadSelected" class="drive-action-pill">Download ZIP</button>
-            <button id="btnDeleteSelected" class="drive-action-pill danger hidden">Delete</button>
-            <button id="btnClearSelection" class="drive-action-pill secondary">Cancel</button>
-          </div>
-        </div>
-
-        <!-- Scrollable Content View (Folders + Files) -->
-        <div class="drive-content-scroll" id="contentScroll">
-          <!-- Section 1: Folders -->
-          <section id="foldersSection" class="content-section hidden">
-            <h2 class="section-title">Folders</h2>
-            <div id="foldersGrid" class="folders-grid"></div>
-          </section>
-
-          <!-- Section 2: Files -->
-          <section id="filesSection" class="content-section hidden">
-            <h2 class="section-title" id="filesSectionTitle">Files</h2>
-
-            <!-- Grid View for Files -->
-            <div id="filesGrid" class="files-grid"></div>
-
-            <!-- List View for Files (Table) -->
-            <div id="filesTableWrap" class="files-table-wrap hidden">
-              <table class="drive-table">
-                <thead>
-                  <tr>
-                    <th class="th-name">Name</th>
-                    <th class="th-size">Size</th>
-                    <th class="th-type">Type</th>
-                    <th class="th-date">Modified</th>
-                    <th class="th-actions">Actions</th>
-                  </tr>
-                </thead>
-                <tbody id="filesTableBody"></tbody>
-              </table>
-            </div>
-          </section>
-
-          <!-- Empty State (WiShare) -->
-          <div id="emptyState" class="drive-empty-state hidden">
-            <div class="empty-illustration">
-              <svg viewBox="0 0 160 140" width="160" height="140">
-                <path d="M40 30h80v80H40z" fill="#f0f4f9" rx="8" />
-                <path d="M60 50h40v6H60zm0 14h40v6H60zm0 14h25v6H60z" fill="#c3c7cc" />
-                <circle cx="80" cy="95" r="14" fill="#e0e4e8" />
-                <path d="M80 88v14m-7-7h14" stroke="#70757a" stroke-width="2" stroke-linecap="round" />
-              </svg>
-            </div>
-            <h3 id="emptyTitle">This folder is empty</h3>
-            <p id="emptyDesc">No files or folders found here.</p>
-          </div>
-
-          <!-- Pending Approval Alert -->
-          <div id="approvalNotice" class="approval-notice hidden">
-            <div class="notice-icon">⏳</div>
-            <div class="notice-content">
-              <h3>Waiting for Owner Approval</h3>
-              <p>Your access request has been sent to the Android app owner. Once approved, all shared folders and files
-                will appear here automatically.</p>
-            </div>
-          </div>
-        </div>
-      </main>
+  <a class="skip-link" href="#main" id="skipLink">Skip to files</a>
+  <header class="header">
+    <a class="brand" href="#/folders/root"><img src="/static/wishare-icon.png" alt="">WiShare</a>
+    <div class="search" role="search" hidden>
+      <svg class="icon" aria-hidden="true"><use href="#i-search"/></svg>
+      <input class="input" type="search" id="search" placeholder="Search this folder" aria-label="Search this folder" autocomplete="off">
     </div>
+    <div class="account">
+      <span class="tag" id="adminTag" hidden>Admin</span>
+      <span class="account-name" id="userName"></span>
+      <button class="icon-btn" id="signOut" aria-label="Sign out" title="Sign out"><svg class="icon" aria-hidden="true"><use href="#i-signout"/></svg></button>
+    </div>
+    <nav class="places" id="places" aria-label="Places" hidden>
+      <a href="#/folders/root" id="placeShared">Shared files</a>
+      <a href="#/device/" id="placeDevice">Device storage</a>
+    </nav>
+  </header>
 
-    <!-- WiShare File Preview (Fullscreen Overlay) -->
-    <div id="previewModal" class="preview-modal hidden">
-      <div class="modal-topbar">
-        <div class="modal-topbar-left">
-          <button id="btnCloseModal" class="modal-btn-icon" title="Close (Esc)">
-            <svg viewBox="0 0 24 24" width="22" height="22" fill="white">
-              <path
-                d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z" />
-            </svg>
-          </button>
-          <div class="modal-file-info">
-            <span class="modal-file-icon" id="modalFileIcon">📄</span>
-            <span class="modal-file-name" id="modalFileName">file.ext</span>
-            <span class="modal-file-size" id="modalFileSize">0 KB</span>
-          </div>
-        </div>
-        <div class="modal-topbar-right">
-          <a id="modalDownloadBtn" class="modal-btn-download" href="#" download>
-            <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor">
-              <path
-                d="M19.35 10.04C18.67 6.59 15.64 4 12 4 9.11 4 6.6 5.64 5.35 8.04 2.34 8.36 0 10.91 0 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96zM17 13l-5 5-5-5h3V9h4v4h3z" />
-            </svg>
-            <span>Download</span>
-          </a>
-        </div>
-      </div>
-
-      <!-- Preview Body Container -->
-      <div class="modal-preview-body" id="modalPreviewBody">
-        <!-- Rendered dynamically (Image, Video, Audio, PDF, Code/Text, or Generic) -->
+  <main id="main" tabindex="-1">
+    <div class="toolbar" id="toolbar">
+      <nav class="crumbs" aria-label="Folder path"><ol id="crumbs"></ol></nav>
+      <div class="actions">
+        <input type="file" id="fileInput" multiple hidden>
+        <button class="btn primary" id="upload" hidden><svg class="icon" aria-hidden="true"><use href="#i-upload"/></svg>Upload</button>
+        <button class="btn" id="newFolder" aria-label="New folder" hidden><svg class="icon" aria-hidden="true"><use href="#i-newfolder"/></svg><span class="label-optional">New folder</span></button>
+        <button class="btn" id="select" aria-pressed="false">Select</button>
+        <button class="icon-btn" id="viewToggle"></button>
+        <button class="icon-btn" id="refresh" aria-label="Refresh" title="Refresh"><svg class="icon" aria-hidden="true"><use href="#i-refresh"/></svg></button>
       </div>
     </div>
 
-    <!-- WiShare Resumable Download -->
-    <div id="downloadDrawer" class="download-drawer hidden">
-      <div class="drawer-header">
-        <div class="drawer-title-wrap">
-          <svg viewBox="0 0 24 24" width="20" height="20" fill="#0b57d0">
-            <path
-              d="M19.35 10.04C18.67 6.59 15.64 4 12 4 9.11 4 6.6 5.64 5.35 8.04 2.34 8.36 0 10.91 0 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96zM17 13l-5 5-5-5h3V9h4v4h3z" />
-          </svg>
-          <span id="drawerFileName" class="drawer-file-name">Downloading...</span>
-        </div>
-        <button id="btnCloseDrawer" class="drawer-btn-icon" title="Close">✕</button>
-      </div>
-      <div class="drawer-body" id="drawerBody">
-        <div class="download-progress-track">
-          <div id="downloadProgressBar" class="download-progress-bar"></div>
-        </div>
-        <div class="download-stats-row">
-          <span id="downloadStatsText">0 MB / 0 MB (0%)</span>
-          <span id="downloadSpeedText">0 MB/s</span>
-        </div>
-        <div class="download-controls-row">
-          <button id="btnPauseResumeDownload" class="btn-drawer-action" title="Pause / Resume">
-            <span id="pauseResumeIcon">⏸</span>
-            <span id="pauseResumeLabel">Pause</span>
-          </button>
-          <button id="btnRestartDownload" class="btn-drawer-action" title="Restart">
-            <span>🔄</span>
-            <span>Restart</span>
-          </button>
-          <button id="btnCancelDownload" class="btn-drawer-action danger" title="Stop">
-            <span>⏹</span>
-            <span>Stop</span>
-          </button>
-        </div>
-      </div>
+    <div class="selection" id="selection" role="group" aria-label="Selected items" hidden>
+      <span class="selection-count" id="selectionCount" aria-live="polite"></span>
+      <button class="btn" id="selectAll">Select all</button>
+      <button class="btn danger" id="deleteSelected">Delete</button>
+      <button class="btn" id="renameSelected">Rename</button>
+      <button class="btn primary" id="downloadSelected">Download</button>
     </div>
-    <!-- Upload Progress Drawer -->
-    <div id="uploadDrawer" class="download-drawer hidden">
-      <div class="drawer-header">
-        <div class="drawer-title-wrap">
-          <span id="uploadDrawerTitle" class="drawer-file-name">Uploading files...</span>
-        </div>
-        <button id="btnCloseUploadDrawer" class="drawer-btn-icon" title="Close">✕</button>
-      </div>
-      <div class="drawer-body">
-        <div class="download-progress-track">
-          <div id="uploadProgressBar" class="download-progress-bar"></div>
-        </div>
-        <div class="download-stats-row">
-          <span id="uploadStatsText">0 / 0 files</span>
-          <span id="uploadPercentText">0%</span>
-        </div>
-      </div>
+
+    <ul class="items" id="items"></ul>
+    <div class="state" id="state" role="status" hidden></div>
+  </main>
+
+  <dialog class="preview" id="preview" aria-labelledby="previewName">
+    <div class="preview-bar">
+      <button class="icon-btn" id="previewClose" aria-label="Close preview"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
+      <div class="preview-title"><h2 id="previewName"></h2><p id="previewSize"></p></div>
+      <button class="icon-btn" id="previewPrev" aria-label="Previous file"><svg class="icon" aria-hidden="true"><use href="#i-prev"/></svg></button>
+      <button class="icon-btn" id="previewNext" aria-label="Next file"><svg class="icon" aria-hidden="true"><use href="#i-next"/></svg></button>
+      <a class="btn primary" id="previewDownload" aria-label="Download"><svg class="icon" aria-hidden="true"><use href="#i-download"/></svg><span>Download</span></a>
     </div>
+    <div class="preview-body" id="previewBody"></div>
+  </dialog>
+
+  <dialog class="dialog" id="dialog" aria-labelledby="dialogTitle">
+    <form method="dialog">
+      <h2 id="dialogTitle"></h2>
+      <p id="dialogText"></p>
+      <div class="field" id="dialogField">
+        <label for="dialogInput">Name</label>
+        <input class="input" id="dialogInput" maxlength="200" autocomplete="off">
+      </div>
+      <div class="dialog-actions">
+        <button class="btn" type="submit" value="" id="dialogCancel" formnovalidate>Cancel</button>
+        <button class="btn primary" type="submit" value="ok" id="dialogOk"></button>
+      </div>
+    </form>
+  </dialog>
+
+  <div class="corner">
+    <div class="upload" id="uploadPanel" hidden>
+      <p id="uploadName"></p>
+      <p class="hint" id="uploadCount"></p>
+      <progress id="uploadProgress" max="100" aria-label="Upload progress"></progress>
+    </div>
+    <div id="toasts" role="status"></div>
   </div>
 
   <script src="/static/app.js"></script>
 </body>
-
 </html>

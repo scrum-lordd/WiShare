@@ -1,995 +1,689 @@
 package com.localshare;
 
-import android.content.*;
+import android.Manifest;
+import android.content.BroadcastReceiver;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.content.pm.PackageManager;
 import android.content.res.ColorStateList;
 import android.graphics.Bitmap;
-import android.graphics.Color;
-import android.graphics.drawable.BitmapDrawable;
-import android.graphics.drawable.Drawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.StatFs;
+import android.provider.Settings;
+import android.text.format.Formatter;
+import android.transition.TransitionManager;
+import android.util.Log;
 import android.view.View;
-import android.widget.*;
+import android.view.ViewGroup;
+import android.widget.EditText;
+import android.widget.ImageView;
+import android.widget.PopupMenu;
+import android.widget.TextView;
+
+import androidx.activity.OnBackPressedCallback;
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
-import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.core.content.ContextCompat;
+import androidx.documentfile.provider.DocumentFile;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
+
 import com.google.android.material.bottomnavigation.BottomNavigationView;
 import com.google.android.material.button.MaterialButton;
+import com.google.android.material.button.MaterialButtonToggleGroup;
+import com.google.android.material.dialog.MaterialAlertDialogBuilder;
+import com.google.android.material.progressindicator.LinearProgressIndicator;
+import com.google.android.material.snackbar.Snackbar;
 import com.google.android.material.switchmaterial.SwitchMaterial;
-import com.google.android.material.textfield.TextInputEditText;
+import com.google.android.material.textfield.TextInputLayout;
 import com.google.zxing.BarcodeFormat;
-import com.google.zxing.qrcode.QRCodeWriter;
+import com.google.zxing.WriterException;
 import com.journeyapps.barcodescanner.BarcodeEncoder;
 import com.localshare.domain.model.AccessRequest;
 import com.localshare.domain.model.SharedResource;
+import com.localshare.domain.model.User;
+import com.localshare.domain.service.AccessControlService;
+import com.localshare.domain.service.AuthService;
 import com.localshare.ftp.FtpServerManager;
 import com.localshare.notification.AccessRequestApprovalHelper;
 import com.localshare.notification.AccessRequestNotifier;
 import com.localshare.persistence.AccessRequestDao;
 import com.localshare.persistence.DbHelper;
+import com.localshare.persistence.SessionDao;
 import com.localshare.persistence.SharedResourceDao;
+import com.localshare.persistence.UserDao;
 import com.localshare.server.ServerRuntime;
+import com.localshare.server.controller.AdminFileSystemController;
 import com.localshare.service.FileShareService;
 import com.localshare.storage.SafStorageGateway;
+import com.localshare.ui.AccessDialogs;
 import com.localshare.ui.AccessRequestAdapter;
+import com.localshare.ui.AccountDialog;
 import com.localshare.ui.DailyDownloadsChartView;
 import com.localshare.ui.LogAdapter;
 import com.localshare.ui.SharedResourceAdapter;
 import com.localshare.util.AppPreferences;
 import com.localshare.util.NetworkUtil;
 
+import java.io.IOException;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Deque;
+import java.util.Iterator;
 import java.util.List;
-import java.util.Stack;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 public class MainActivity extends AppCompatActivity implements AccessRequestNotifier.OnAccessRequestsChangeListener {
+    private static final String TAG = "MainActivity";
+    private static final long POLL_MS = 1500;
+    private static final int[] TABS = {R.id.tabHome, R.id.tabShared, R.id.tabLogs, R.id.tabSettings};
 
-    // Top Status Header
-    private View pillServerStatus, dotStatus;
-    private TextView tvTopStatusBadge;
-
-    // Tab Containers
-    private View tabHome, tabShared, tabLogs, tabSettings;
-    private BottomNavigationView bottomNav;
-
-    // Home Tab Controls
-    private TextView tvStatus, tvUrl;
-    private ImageView ivQr, btnCopyUrl;
-    private MaterialButton btnStart, btnStop;
-    private TextView tvFtpStatus, tvFtpUrl;
-    private ImageView btnCopyFtpUrl;
-    private MaterialButton btnStartFtp, btnStopFtp;
-    private TextView tvStatDevices, tvStatLoad, tvStatRate, tvStatRequests;
-    private DailyDownloadsChartView chartWeeklyDownloads;
-    private TextView tvWeeklyTotalBadge;
-    private TextView tvNoRequests;
-    private RecyclerView rvRequests;
-    private AccessRequestAdapter requestAdapter;
-
-    // Shared Tab Controls
-    private ImageView btnBackShared;
-    private TextView tvSharedTitle, tvSharedPath, tvSharedCountBadge;
-    private MaterialButton btnSharedAddFolder, btnSharedAddFile;
-    private View layoutEmptyShared;
-    private RecyclerView rvSharedTab;
-    private SharedResourceAdapter sharedAdapter;
-    private final Stack<FolderNavEntry> navStack = new Stack<>();
-
-    // Logs Tab Controls
-    private MaterialButton btnClearLogs;
-    private TextView tvNoLogs;
-    private RecyclerView rvLogsTab;
-    private LogAdapter logAdapter;
-
-    // Settings Tab Controls
-    private TextInputEditText etSettingsPort;
-    private MaterialButton btnSavePort, btnManageUsers, btnClearAllLogsSettings, btnResetDatabase;
-    private MaterialButton btnCreateAdminAccount, btnGrantAllFilesAccess;
-    private TextView tvAdminStatus, tvStorageAccessStatus;
-    private TextInputEditText etSettingsFtpPort, etSettingsFtpUser, etSettingsFtpPass;
-    private SwitchMaterial switchFtpSecure, switchFtpAnonymous;
-    private MaterialButton btnSaveFtpSettings;
-
-    // Persistence & Utilities
-    private DbHelper dbHelper;
-    private SharedResourceDao sharedResourceDao;
-    private boolean isServerRunning = false;
     private final Handler handler = new Handler(Looper.getMainLooper());
-    private Runnable pollRunnable;
+    private final ExecutorService io = Executors.newSingleThreadExecutor();
+    /** Folders opened in the Shared tab, innermost first. */
+    private final Deque<SharedResource> openFolders = new ArrayDeque<>();
+    private final LogAdapter logAdapter = new LogAdapter();
 
-    private ActivityResultLauncher<Intent> openDocTreeLauncher;
-    private ActivityResultLauncher<Intent> openDocLauncher;
+    private DbHelper db;
+    private SharedResourceDao resources;
+    private SharedResourceAdapter sharedAdapter;
+    private AccessRequestAdapter requestAdapter;
+    private BottomNavigationView bottomNav;
+    private String shownQrUrl;
+    private String shownRequests = "";
 
-    private static class FolderNavEntry {
-        final String opaqueId;
-        final String displayName;
-        FolderNavEntry(String id, String name) {
-            this.opaqueId = id;
-            this.displayName = name;
+    private final Runnable poll = new Runnable() {
+        @Override
+        public void run() {
+            refreshHome();
+            handler.postDelayed(this, POLL_MS);
         }
-    }
+    };
+
+    private final OnBackPressedCallback leaveFolder = new OnBackPressedCallback(false) {
+        @Override
+        public void handleOnBackPressed() {
+            closeFolder();
+        }
+    };
+
+    private final ServerRuntime.LogListener logListener = new ServerRuntime.LogListener() {
+        @Override
+        public void onNewLog(ServerRuntime.LogEntry entry) {
+            logAdapter.addEntry(entry);
+            show(R.id.tvNoLogs, false);
+        }
+
+        @Override
+        public void onLogsCleared() {
+            refreshLogs();
+        }
+    };
+
+    private final BroadcastReceiver statusReceiver = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            renderServer();
+            renderFtp();
+            String error = intent.getStringExtra("error");
+            if (error != null) setText(R.id.tvStatusHint, error);
+        }
+    };
+
+    private final ActivityResultLauncher<Intent> pickFolder = registerForActivityResult(
+            new ActivityResultContracts.StartActivityForResult(), result -> onPicked(result.getResultCode(), result.getData(), true));
+    private final ActivityResultLauncher<Intent> pickFile = registerForActivityResult(
+            new ActivityResultContracts.StartActivityForResult(), result -> onPicked(result.getResultCode(), result.getData(), false));
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        if (!IntroActivity.wasShown(this)) {
+            startActivity(new Intent(this, IntroActivity.class));
+            finish();
+            return;
+        }
         setContentView(R.layout.activity_main);
+        db = DbHelper.get(this);
+        resources = new SharedResourceDao(db);
 
         AccessRequestNotifier.createNotificationChannel(this);
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            if (checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
-                requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS}, 101);
-            }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+                && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 101);
         }
 
-        dbHelper = new DbHelper(this);
-        sharedResourceDao = new SharedResourceDao(dbHelper);
+        setupNavigation();
+        setupHome();
+        setupShared();
+        setupLogs();
+        setupSettings();
 
-        initViews();
-        setupBottomNavigation();
-        setupHomeTab();
-        setupSharedTab();
-        setupLogsTab();
-        setupSettingsTab();
-        setupFilePickers();
-
-        IntentFilter filter = new IntentFilter();
-        filter.addAction(FileShareService.BROADCAST_STATUS);
-        filter.addAction(FileShareService.BROADCAST_REQUESTS_UPDATED);
+        IntentFilter filter = new IntentFilter(FileShareService.BROADCAST_STATUS);
         filter.addAction(FtpServerManager.BROADCAST_FTP_STATUS);
-        registerReceiver(statusReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
+        ContextCompat.registerReceiver(this, statusReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED);
+        ServerRuntime.getInstance().addLogListener(logListener);
+        getOnBackPressedDispatcher().addCallback(this, leaveFolder);
+    }
 
-        updateNetworkInfo();
-        updateServerUi(false);
-        updateFtpUi();
-        loadPendingRequests();
+    // --- Helpers -----------------------------------------------------------------------------
 
-        // Background metrics polling loop
-        pollRunnable = new Runnable() {
-            @Override
-            public void run() {
-                loadPendingRequests();
-                updateLiveMetrics();
-                handler.postDelayed(this, 1500L);
-            }
-        };
+    private void setText(int id, CharSequence text) {
+        TextView view = findViewById(id);
+        // Rewriting identical text would make screen readers repeat live regions.
+        if (!text.toString().contentEquals(view.getText())) view.setText(text);
+    }
 
-        // Listen for new logs
-        ServerRuntime.getInstance().addLogListener(new ServerRuntime.LogListener() {
-            @Override
-            public void onNewLog(ServerRuntime.LogEntry entry) {
-                if (logAdapter != null) {
-                    logAdapter.addEntry(entry);
-                    if (tvNoLogs != null) {
-                        tvNoLogs.setVisibility(logAdapter.getItemCount() == 0 ? View.VISIBLE : View.GONE);
-                    }
-                }
-            }
+    private void show(int id, boolean visible) {
+        findViewById(id).setVisibility(visible ? View.VISIBLE : View.GONE);
+    }
 
-            @Override
-            public void onLogsCleared() {
-                if (logAdapter != null) {
-                    logAdapter.clear();
-                    if (tvNoLogs != null) {
-                        tvNoLogs.setVisibility(View.VISIBLE);
-                    }
-                }
-            }
+    private void onClick(int id, Runnable action) {
+        findViewById(id).setOnClickListener(v -> action.run());
+    }
+
+    private void message(String text) {
+        Snackbar.make(bottomNav, text, Snackbar.LENGTH_LONG).setAnchorView(bottomNav).show();
+    }
+
+    private void onUi(Runnable action) {
+        runOnUiThread(() -> {
+            if (!isDestroyed()) action.run();
         });
     }
 
-    private void initViews() {
-        pillServerStatus = findViewById(R.id.pillServerStatus);
-        dotStatus = findViewById(R.id.dotStatus);
-        tvTopStatusBadge = findViewById(R.id.tvTopStatusBadge);
-
-        tabHome = findViewById(R.id.tabHome);
-        tabShared = findViewById(R.id.tabShared);
-        tabLogs = findViewById(R.id.tabLogs);
-        tabSettings = findViewById(R.id.tabSettings);
-        bottomNav = findViewById(R.id.bottomNav);
-
-        // Home
-        tvStatus = findViewById(R.id.tvStatus);
-        tvUrl = findViewById(R.id.tvUrl);
-        ivQr = findViewById(R.id.ivQr);
-        btnCopyUrl = findViewById(R.id.btnCopyUrl);
-        btnStart = findViewById(R.id.btnStart);
-        btnStop = findViewById(R.id.btnStop);
-        tvFtpStatus = findViewById(R.id.tvFtpStatus);
-        tvFtpUrl = findViewById(R.id.tvFtpUrl);
-        btnCopyFtpUrl = findViewById(R.id.btnCopyFtpUrl);
-        btnStartFtp = findViewById(R.id.btnStartFtp);
-        btnStopFtp = findViewById(R.id.btnStopFtp);
-        tvStatDevices = findViewById(R.id.tvStatDevices);
-        tvStatLoad = findViewById(R.id.tvStatLoad);
-        tvStatRate = findViewById(R.id.tvStatRate);
-        tvStatRequests = findViewById(R.id.tvStatRequests);
-        chartWeeklyDownloads = findViewById(R.id.chartWeeklyDownloads);
-        tvWeeklyTotalBadge = findViewById(R.id.tvWeeklyTotalBadge);
-        tvNoRequests = findViewById(R.id.tvNoRequests);
-        rvRequests = findViewById(R.id.rvRequests);
-
-        // Shared
-        btnBackShared = findViewById(R.id.btnBackShared);
-        tvSharedTitle = findViewById(R.id.tvSharedTitle);
-        tvSharedPath = findViewById(R.id.tvSharedPath);
-        tvSharedCountBadge = findViewById(R.id.tvSharedCountBadge);
-        btnSharedAddFolder = findViewById(R.id.btnSharedAddFolder);
-        btnSharedAddFile = findViewById(R.id.btnSharedAddFile);
-        layoutEmptyShared = findViewById(R.id.layoutEmptyShared);
-        rvSharedTab = findViewById(R.id.rvSharedTab);
-
-        // Logs
-        btnClearLogs = findViewById(R.id.btnClearLogs);
-        tvNoLogs = findViewById(R.id.tvNoLogs);
-        rvLogsTab = findViewById(R.id.rvLogsTab);
-
-        // Settings
-        etSettingsPort = findViewById(R.id.etSettingsPort);
-        btnSavePort = findViewById(R.id.btnSavePort);
-        btnManageUsers = findViewById(R.id.btnManageUsers);
-        btnCreateAdminAccount = findViewById(R.id.btnCreateAdminAccount);
-        btnGrantAllFilesAccess = findViewById(R.id.btnGrantAllFilesAccess);
-        tvAdminStatus = findViewById(R.id.tvAdminStatus);
-        tvStorageAccessStatus = findViewById(R.id.tvStorageAccessStatus);
-        btnClearAllLogsSettings = findViewById(R.id.btnClearAllLogsSettings);
-        btnResetDatabase = findViewById(R.id.btnResetDatabase);
-        etSettingsFtpPort = findViewById(R.id.etSettingsFtpPort);
-        switchFtpSecure = findViewById(R.id.switchFtpSecure);
-        switchFtpAnonymous = findViewById(R.id.switchFtpAnonymous);
-        etSettingsFtpUser = findViewById(R.id.etSettingsFtpUser);
-        etSettingsFtpPass = findViewById(R.id.etSettingsFtpPass);
-        btnSaveFtpSettings = findViewById(R.id.btnSaveFtpSettings);
+    private void copy(int id, String label) {
+        CharSequence text = ((TextView) findViewById(id)).getText();
+        getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText(label, text));
+        message(label + " copied");
     }
 
-    private void setupBottomNavigation() {
+    private static String count(int n, String noun) {
+        return n + " " + noun + (n == 1 ? "" : "s");
+    }
+
+    // --- Navigation --------------------------------------------------------------------------
+
+    private void setupNavigation() {
+        bottomNav = findViewById(R.id.bottomNav);
         bottomNav.setOnItemSelectedListener(item -> {
             int id = item.getItemId();
-            if (id == R.id.nav_home) {
-                showTab(0);
-                return true;
-            } else if (id == R.id.nav_shared) {
-                showTab(1);
-                refreshSharedTab();
-                return true;
-            } else if (id == R.id.nav_logs) {
-                showTab(2);
-                refreshLogsTab();
-                return true;
-            } else if (id == R.id.nav_settings) {
-                showTab(3);
-                refreshSettingsTab();
-                return true;
-            }
-            return false;
+            showTab(id);
+            if (id == R.id.nav_home) refreshHome();
+            else if (id == R.id.nav_shared) refreshShared();
+            else if (id == R.id.nav_logs) refreshLogs();
+            else refreshSettings();
+            return true;
         });
+        // The menu restores its own selection after rotation, but not which panel is visible.
+        bottomNav.post(() -> showTab(bottomNav.getSelectedItemId()));
     }
 
-    private void showTab(int index) {
-        tabHome.setVisibility(index == 0 ? View.VISIBLE : View.GONE);
-        tabShared.setVisibility(index == 1 ? View.VISIBLE : View.GONE);
-        tabLogs.setVisibility(index == 2 ? View.VISIBLE : View.GONE);
-        tabSettings.setVisibility(index == 3 ? View.VISIBLE : View.GONE);
+    private void showTab(int navId) {
+        int[] navIds = {R.id.nav_home, R.id.nav_shared, R.id.nav_logs, R.id.nav_settings};
+        for (int i = 0; i < TABS.length; i++) show(TABS[i], navIds[i] == navId);
+        leaveFolder.setEnabled(navId == R.id.nav_shared && !openFolders.isEmpty());
     }
 
-    private void setupHomeTab() {
-        btnStart.setOnClickListener(v -> {
-            updateServerUi(true);
-            Intent i = new Intent(this, FileShareService.class);
-            i.setAction(FileShareService.ACTION_START);
-            startForegroundService(i);
-        });
+    // --- Home --------------------------------------------------------------------------------
 
-        btnStop.setOnClickListener(v -> {
-            updateServerUi(false);
-            Intent i = new Intent(this, FileShareService.class);
-            i.setAction(FileShareService.ACTION_STOP);
-            startService(i);
+    private void setupHome() {
+        onClick(R.id.btnStart, () -> {
+            findViewById(R.id.btnStart).setEnabled(false);
+            startForegroundService(new Intent(this, FileShareService.class).setAction(FileShareService.ACTION_START));
         });
-
-        btnCopyUrl.setOnClickListener(v -> {
-            String url = tvUrl.getText().toString();
-            ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
-            ClipData cd = ClipData.newPlainText("WiShare URL", url);
-            cm.setPrimaryClip(cd);
-            Toast.makeText(this, "Server URL copied to clipboard", Toast.LENGTH_SHORT).show();
-        });
-
-        btnStartFtp.setOnClickListener(v -> {
-            new Thread(() -> {
-                try {
-                    FtpServerManager.getInstance().start(MainActivity.this);
-                    runOnUiThread(() -> {
-                        Toast.makeText(MainActivity.this, "FTP Server started", Toast.LENGTH_SHORT).show();
-                        updateFtpUi();
-                    });
-                } catch (Exception e) {
-                    runOnUiThread(() -> Toast.makeText(MainActivity.this, "Failed to start FTP: " + e.getMessage(), Toast.LENGTH_LONG).show());
-                }
-            }).start();
-        });
-
-        btnStopFtp.setOnClickListener(v -> {
-            new Thread(() -> {
-                FtpServerManager.getInstance().stop(MainActivity.this);
-                runOnUiThread(() -> {
-                    Toast.makeText(MainActivity.this, "FTP Server stopped", Toast.LENGTH_SHORT).show();
-                    updateFtpUi();
-                });
-            }).start();
-        });
-
-        btnCopyFtpUrl.setOnClickListener(v -> {
-            String url = tvFtpUrl.getText().toString();
-            ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
-            ClipData cd = ClipData.newPlainText("FTP URL", url);
-            cm.setPrimaryClip(cd);
-            Toast.makeText(this, "FTP URL copied to clipboard", Toast.LENGTH_SHORT).show();
-        });
-
-        ivQr.setOnClickListener(v -> {
-            Drawable drawable = ivQr.getDrawable();
-            if (drawable instanceof BitmapDrawable) {
-                Bitmap bmp = ((BitmapDrawable) drawable).getBitmap();
-                ImageView largeIv = new ImageView(this);
-                largeIv.setImageBitmap(bmp);
-                largeIv.setPadding(32, 32, 32, 32);
-                new AlertDialog.Builder(this)
-                        .setTitle("Server QR Code")
-                        .setView(largeIv)
-                        .setPositiveButton("Close", null)
-                        .show();
-            } else {
-                Toast.makeText(this, "Start server to generate QR code", Toast.LENGTH_SHORT).show();
+        onClick(R.id.btnStop, () -> stopService(new Intent(this, FileShareService.class)));
+        onClick(R.id.btnCopyUrl, () -> copy(R.id.tvUrl, "Sharing address"));
+        onClick(R.id.btnCopyFtpUrl, () -> copy(R.id.tvFtpUrl, "FTP address"));
+        onClick(R.id.btnShareUrl, () -> startActivity(Intent.createChooser(
+                new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, ((TextView) findViewById(R.id.tvUrl)).getText().toString()), null)));
+        onClick(R.id.ivQr, this::enlargeQr);
+        onClick(R.id.rowSharedFiles, () -> bottomNav.setSelectedItemId(R.id.nav_shared));
+        onClick(R.id.rowPeople, () -> startActivity(new Intent(this, UserListActivity.class)));
+        onClick(R.id.btnStartFtp, () -> io.execute(() -> {
+            try {
+                FtpServerManager.getInstance().start(this);
+            } catch (IOException e) {
+                Log.w(TAG, "FTP failed to start", e);
+                onUi(() -> message("FTP couldn’t start. Port " + AppPreferences.getFtpPort(this) + " may be in use; choose another in Settings."));
             }
-        });
+        }));
+        onClick(R.id.btnStopFtp, () -> io.execute(() -> FtpServerManager.getInstance().stop(this)));
 
-        rvRequests.setLayoutManager(new LinearLayoutManager(this));
-        rvRequests.setNestedScrollingEnabled(false);
         requestAdapter = new AccessRequestAdapter(new AccessRequestAdapter.Listener() {
             @Override
-            public void onApprove(AccessRequest ar) {
-                approveRequest(ar);
+            public void onApprove(AccessRequest request) {
+                decide(request, true);
             }
 
             @Override
-            public void onReject(AccessRequest ar) {
-                rejectRequest(ar);
+            public void onReject(AccessRequest request) {
+                decide(request, false);
             }
         });
+        RecyclerView rvRequests = findViewById(R.id.rvRequests);
+        rvRequests.setLayoutManager(new LinearLayoutManager(this));
         rvRequests.setAdapter(requestAdapter);
     }
 
-    private void setupSharedTab() {
-        rvSharedTab.setLayoutManager(new LinearLayoutManager(this));
-        sharedAdapter = new SharedResourceAdapter(new SharedResourceAdapter.Listener() {
-            @Override
-            public void onItemClick(SharedResource resource) {
-                if (resource.isFolder) {
-                    navStack.push(new FolderNavEntry(resource.opaqueId, resource.displayName));
-                    refreshSharedTab();
-                } else {
-                    Toast.makeText(MainActivity.this, resource.displayName, Toast.LENGTH_SHORT).show();
-                }
-            }
-
-            @Override
-            public void onRemove(SharedResource resource) {
-                boolean isRoot = resource.parentOpaqueId == null || resource.parentOpaqueId.isEmpty();
-                String type = resource.isFolder ? "folder" : "file";
-                String msg = isRoot
-                        ? "Stop sharing \"" + resource.displayName + "\"?\nConnected users will no longer be able to access this " + type + "."
-                        : "Remove \"" + resource.displayName + "\" from sharing?\nIt will no longer be visible or accessible to connected users.";
-
-                new AlertDialog.Builder(MainActivity.this)
-                        .setTitle("Remove from Sharing?")
-                        .setMessage(msg)
-                        .setPositiveButton("Remove", (d, w) -> {
-                            if (isRoot) {
-                                sharedResourceDao.delete(resource.opaqueId);
-                            } else {
-                                SafStorageGateway gw = new SafStorageGateway(MainActivity.this, dbHelper);
-                                Uri uri = gw.resolveUri(resource.opaqueId);
-                                String uriStr = uri != null ? uri.toString() : null;
-                                sharedResourceDao.excludeResource(resource.opaqueId, uriStr);
-                            }
-                            Toast.makeText(MainActivity.this, "Removed \"" + resource.displayName + "\"", Toast.LENGTH_SHORT).show();
-                            refreshSharedTab();
-                        })
-                        .setNegativeButton("Cancel", null)
-                        .show();
-            }
-        });
-        rvSharedTab.setAdapter(sharedAdapter);
-
-        btnBackShared.setOnClickListener(v -> {
-            if (!navStack.isEmpty()) {
-                navStack.pop();
-                refreshSharedTab();
-            }
-        });
-
-        btnSharedAddFolder.setOnClickListener(v -> {
-            Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
-            openDocTreeLauncher.launch(i);
-        });
-
-        btnSharedAddFile.setOnClickListener(v -> {
-            Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
-            i.addCategory(Intent.CATEGORY_OPENABLE);
-            i.setType("*/*");
-            openDocLauncher.launch(i);
+    private void decide(AccessRequest request, boolean approve) {
+        io.execute(() -> {
+            boolean ok = approve ? AccessRequestApprovalHelper.approve(this, request.userId, request.username)
+                    : AccessRequestApprovalHelper.reject(this, request.userId, request.username);
+            if (ok) ServerRuntime.getInstance().log(approve ? "APPROVED" : "DENIED", (approve ? "Approved " : "Declined ") + request.username, null);
+            onUi(() -> message(ok ? request.username + (approve ? " can now open your shared files" : " was declined") : "That didn’t work. Try again."));
         });
     }
 
-    private void refreshSharedTab() {
-        if (navStack.isEmpty()) {
-            btnBackShared.setVisibility(View.GONE);
-            tvSharedTitle.setText("Shared Folders & Files");
-            tvSharedPath.setText("Location: Root");
+    private void renderServer() {
+        boolean running = FileShareService.isRunning();
+        String ip = NetworkUtil.getLocalIpv4();
+        boolean wasRunning = findViewById(R.id.btnStop).getVisibility() == View.VISIBLE;
+        if (running != wasRunning) TransitionManager.beginDelayedTransition((ViewGroup) findViewById(R.id.serverCard));
 
-            List<SharedResource> roots = sharedResourceDao.listRoots();
-            sharedAdapter.setItems(roots);
-            tvSharedCountBadge.setText(roots.size() + " item" + (roots.size() == 1 ? "" : "s"));
-
-            if (roots.isEmpty()) {
-                layoutEmptyShared.setVisibility(View.VISIBLE);
-                rvSharedTab.setVisibility(View.GONE);
-            } else {
-                layoutEmptyShared.setVisibility(View.GONE);
-                rvSharedTab.setVisibility(View.VISIBLE);
-            }
-        } else {
-            FolderNavEntry current = navStack.peek();
-            btnBackShared.setVisibility(View.VISIBLE);
-            tvSharedTitle.setText(current.displayName);
-
-            StringBuilder sb = new StringBuilder("Location: Root");
-            for (FolderNavEntry e : navStack) {
-                sb.append(" > ").append(e.displayName);
-            }
-            tvSharedPath.setText(sb.toString());
-
-            List<SharedResource> folderChildren = new ArrayList<>();
-            try {
-                SafStorageGateway gateway = new SafStorageGateway(this, dbHelper);
-                List<SafStorageGateway.ChildItem> children = gateway.listChildren(current.opaqueId);
-                for (SafStorageGateway.ChildItem child : children) {
-                    SharedResource r = new SharedResource();
-                    r.opaqueId = child.opaqueId;
-                    r.displayName = child.displayName;
-                    r.isFolder = child.isFolder;
-                    r.size = child.size;
-                    r.addedAt = child.lastModified;
-                    r.parentOpaqueId = current.opaqueId;
-                    folderChildren.add(r);
-                }
-            } catch (Exception e) {
-                e.printStackTrace();
-            }
-
-            sharedAdapter.setItems(folderChildren);
-            tvSharedCountBadge.setText(folderChildren.size() + " item" + (folderChildren.size() == 1 ? "" : "s"));
-
-            if (folderChildren.isEmpty()) {
-                layoutEmptyShared.setVisibility(View.VISIBLE);
-                rvSharedTab.setVisibility(View.GONE);
-            } else {
-                layoutEmptyShared.setVisibility(View.GONE);
-                rvSharedTab.setVisibility(View.VISIBLE);
+        setText(R.id.tvStatus, running ? "Sharing is on" : "Sharing is off");
+        setText(R.id.tvStatusHint, ip == null ? "This phone isn’t on a network. Connect to Wi-Fi or turn on a hotspot."
+                : running ? "Anyone on this network can open the address and ask for access." : "Start sharing to get an address and QR code for people on your network.");
+        setText(R.id.tvTopStatusBadge, running ? "Online" : "Offline");
+        findViewById(R.id.dotStatus).setBackgroundTintList(ColorStateList.valueOf(getColor(running ? R.color.success : R.color.text_muted)));
+        show(R.id.btnStart, !running);
+        findViewById(R.id.btnStart).setEnabled(true);
+        show(R.id.btnStop, running);
+        show(R.id.groupAddress, running && ip != null);
+        if (running && ip != null) {
+            String url = "http://" + ip + ":" + FileShareService.getRunningPort() + "/";
+            setText(R.id.tvUrl, url);
+            if (!url.equals(shownQrUrl)) {
+                ((ImageView) findViewById(R.id.ivQr)).setImageBitmap(createQr(url));
+                shownQrUrl = url;
             }
         }
     }
 
-    private void setupLogsTab() {
-        rvLogsTab.setLayoutManager(new LinearLayoutManager(this));
-        logAdapter = new LogAdapter();
-        rvLogsTab.setAdapter(logAdapter);
+    private static Bitmap createQr(String url) {
+        try {
+            return new BarcodeEncoder().encodeBitmap(url, BarcodeFormat.QR_CODE, 512, 512);
+        } catch (WriterException e) {
+            throw new IllegalStateException(e);
+        }
+    }
 
-        btnClearLogs.setOnClickListener(v -> {
-            ServerRuntime.getInstance().clearLogs();
-            Toast.makeText(this, "Logs cleared", Toast.LENGTH_SHORT).show();
+    private void enlargeQr() {
+        ImageView large = new ImageView(this);
+        large.setImageDrawable(((ImageView) findViewById(R.id.ivQr)).getDrawable());
+        large.setAdjustViewBounds(true);
+        large.setBackgroundColor(getColor(R.color.white));
+        large.setContentDescription("QR code for " + shownQrUrl);
+        new MaterialAlertDialogBuilder(this).setTitle("Scan to open").setView(large).setPositiveButton("Close", null).show();
+    }
+
+    private void renderFtp() {
+        FtpServerManager ftp = FtpServerManager.getInstance();
+        boolean running = ftp.isRunning();
+        setText(R.id.tvFtpStatus, !running ? "Off. For file managers and FTP apps." : ftp.isSecure() ? "On, encryption required" : "On, not encrypted");
+        setText(R.id.tvFtpUrl, ftp.getFtpUrl(this));
+        show(R.id.rowFtpUrl, running);
+        show(R.id.btnStartFtp, !running);
+        show(R.id.btnStopFtp, running);
+    }
+
+    private void refreshHome() {
+        renderServer();
+        renderFtp();
+        ServerRuntime runtime = ServerRuntime.getInstance();
+        setText(R.id.tvStatDevices, String.valueOf(runtime.getActiveDevicesCount()));
+        setText(R.id.tvStatLoad, runtime.getServerLoadPercent() + "%");
+        setText(R.id.tvStatRate, Formatter.formatShortFileSize(this, (long) runtime.getCurrentServingRate()) + "/s");
+        setText(R.id.tvStatRequests, String.valueOf(runtime.getTotalRequests()));
+        io.execute(() -> {
+            List<AccessRequest> pending = new AccessRequestDao(db).listPending();
+            List<ServerRuntime.DayStat> week = runtime.getWeeklyStats(this);
+            int shared = resources.listRoots().size();
+            int people = new UserDao(db).listAll().size();
+            StatFs storage = new StatFs(Environment.getDataDirectory().getPath());
+            onUi(() -> renderHomeData(pending, week, shared, people, storage));
         });
-
-        refreshLogsTab();
     }
 
-    private void refreshLogsTab() {
-        List<ServerRuntime.LogEntry> logs = ServerRuntime.getInstance().getLogs();
-        logAdapter.setItems(logs);
-        tvNoLogs.setVisibility(logs.isEmpty() ? View.VISIBLE : View.GONE);
+    private void renderHomeData(List<AccessRequest> pending, List<ServerRuntime.DayStat> week, int shared, int people, StatFs storage) {
+        StringBuilder key = new StringBuilder();
+        for (AccessRequest request : pending) key.append(request.id).append(request.createdAt / 60000).append(',');
+        // Rebinding on every poll would steal focus from the buttons.
+        if (!key.toString().equals(shownRequests)) {
+            shownRequests = key.toString();
+            requestAdapter.setItems(pending);
+        }
+        show(R.id.tvNoRequests, pending.isEmpty());
+
+        int downloads = 0;
+        long bytes = 0;
+        for (ServerRuntime.DayStat day : week) {
+            downloads += day.downloadCount;
+            bytes += day.totalBytes;
+        }
+        ((DailyDownloadsChartView) findViewById(R.id.chartWeeklyDownloads)).setStats(week);
+        setText(R.id.tvWeeklyTotalBadge, downloads == 0 ? "None yet" : count(downloads, "file") + ", " + Formatter.formatShortFileSize(this, bytes));
+
+        setText(R.id.tvSharedSummary, shared == 0 ? "Nothing shared yet" : count(shared, "item") + " shared");
+        setText(R.id.tvPeopleSummary, people == 0 ? "No accounts yet" : count(people, "account") + (pending.isEmpty() ? "" : ", " + pending.size() + " waiting"));
+        setText(R.id.tvStorage, Formatter.formatShortFileSize(this, storage.getAvailableBytes()) + " free of "
+                + Formatter.formatShortFileSize(this, storage.getTotalBytes()) + " on this phone");
+        ((LinearProgressIndicator) findViewById(R.id.progressStorage)).setProgress((int) (100 - storage.getAvailableBytes() * 100 / storage.getTotalBytes()));
     }
 
-    private void setupSettingsTab() {
-        refreshSettingsTab();
+    // --- Shared files ------------------------------------------------------------------------
 
-        btnSavePort.setOnClickListener(v -> {
-            String pStr = etSettingsPort.getText() != null ? etSettingsPort.getText().toString().trim() : "";
-            try {
-                int port = Integer.parseInt(pStr);
-                if (port < AppPreferences.MIN_PORT || port > AppPreferences.MAX_PORT) {
-                    Toast.makeText(this, "Port must be between " + AppPreferences.MIN_PORT + " and " + AppPreferences.MAX_PORT, Toast.LENGTH_SHORT).show();
+    private void setupShared() {
+        sharedAdapter = new SharedResourceAdapter(new SharedResourceAdapter.Listener() {
+            @Override
+            public void onItemClick(SharedResource resource, View anchor) {
+                if (!resource.isFolder) {
+                    onMenu(resource, anchor);
                     return;
                 }
-                AppPreferences.setServerPort(this, port);
-                Toast.makeText(this, "Port updated to " + port, Toast.LENGTH_SHORT).show();
-                if (!isServerRunning) {
-                    updateNetworkInfo();
-                }
-            } catch (NumberFormatException e) {
-                Toast.makeText(this, "Invalid port number", Toast.LENGTH_SHORT).show();
+                openFolders.push(resource);
+                refreshShared();
+            }
+
+            @Override
+            public void onMenu(SharedResource resource, View anchor) {
+                PopupMenu menu = new PopupMenu(MainActivity.this, anchor);
+                menu.getMenu().add("Who can open this").setOnMenuItemClickListener(item -> {
+                    AccessDialogs.forResource(MainActivity.this, resource);
+                    return true;
+                });
+                menu.getMenu().add("Stop sharing").setOnMenuItemClickListener(item -> {
+                    confirmStopSharing(resource);
+                    return true;
+                });
+                menu.show();
             }
         });
+        RecyclerView rvShared = findViewById(R.id.rvSharedTab);
+        rvShared.setLayoutManager(new LinearLayoutManager(this));
+        rvShared.setAdapter(sharedAdapter);
+        onClick(R.id.btnBackShared, this::closeFolder);
+        onClick(R.id.btnSharedAddFolder, () -> pickFolder.launch(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)));
+        onClick(R.id.btnSharedAddFile, () -> pickFile.launch(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")));
+    }
 
-        btnSaveFtpSettings.setOnClickListener(v -> {
-            String pStr = etSettingsFtpPort.getText() != null ? etSettingsFtpPort.getText().toString().trim() : "";
+    private void closeFolder() {
+        openFolders.poll();
+        refreshShared();
+    }
+
+    private void refreshShared() {
+        SharedResource folder = openFolders.peek();
+        leaveFolder.setEnabled(folder != null && bottomNav.getSelectedItemId() == R.id.nav_shared);
+        show(R.id.btnBackShared, folder != null);
+        show(R.id.rowShareActions, folder == null);
+        setText(R.id.tvSharedTitle, folder == null ? "Shared files" : folder.displayName);
+        show(R.id.progressShared, true);
+        show(R.id.layoutEmptyShared, false);
+        io.execute(() -> {
+            List<SharedResource> items = new ArrayList<>();
+            String empty = folder == null ? "Nothing is shared yet. Share a folder or file to make it available to people you approve." : "This folder is empty.";
             try {
-                int port = Integer.parseInt(pStr);
-                if (port < AppPreferences.MIN_PORT || port > AppPreferences.MAX_PORT) {
-                    Toast.makeText(this, "Port must be between " + AppPreferences.MIN_PORT + " and " + AppPreferences.MAX_PORT, Toast.LENGTH_SHORT).show();
-                    return;
-                }
-                AppPreferences.setFtpPort(this, port);
-                AppPreferences.setFtpSecure(this, switchFtpSecure.isChecked());
-                AppPreferences.setFtpAnonymousAllowed(this, switchFtpAnonymous.isChecked());
-
-                String user = etSettingsFtpUser.getText() != null ? etSettingsFtpUser.getText().toString().trim() : "admin";
-                String pass = etSettingsFtpPass.getText() != null ? etSettingsFtpPass.getText().toString() : "";
-                if (!user.isEmpty()) AppPreferences.setFtpUsername(this, user);
-                if (!pass.isEmpty()) AppPreferences.setFtpPassword(this, pass);
-
-                Toast.makeText(this, "FTP settings saved", Toast.LENGTH_SHORT).show();
-                updateFtpUi();
-            } catch (NumberFormatException e) {
-                Toast.makeText(this, "Invalid FTP port number", Toast.LENGTH_SHORT).show();
+                items = folder == null ? resources.listRoots() : listFolder(folder);
+            } catch (IOException e) {
+                Log.w(TAG, "Folder unavailable", e);
+                empty = "This folder can’t be opened. It may have been moved or deleted.";
             }
-        });
-
-        btnManageUsers.setOnClickListener(v -> {
-            Intent intent = new Intent(this, UserListActivity.class);
-            startActivity(intent);
-        });
-
-        btnCreateAdminAccount.setOnClickListener(v -> showCreateAdminDialog());
-
-        btnGrantAllFilesAccess.setOnClickListener(v -> requestAllFilesAccess());
-
-        btnClearAllLogsSettings.setOnClickListener(v -> {
-            ServerRuntime.getInstance().clearLogs();
-            Toast.makeText(this, "Activity logs cleared", Toast.LENGTH_SHORT).show();
-        });
-
-        btnResetDatabase.setOnClickListener(v -> {
-            new AlertDialog.Builder(this)
-                    .setTitle("Reset Shared Data & Stats?")
-                    .setMessage("This will remove all currently shared items and clear download statistics. User accounts will not be affected.")
-                    .setPositiveButton("Reset", (d, w) -> {
-                        try {
-                            dbHelper.getWritableDatabase().execSQL("DELETE FROM shared_resources");
-                            dbHelper.getWritableDatabase().execSQL("DELETE FROM excluded_resources");
-                            dbHelper.getWritableDatabase().execSQL("DELETE FROM download_stats");
-                            ServerRuntime.getInstance().clearLogs();
-                            refreshSharedTab();
-                            updateLiveMetrics();
-                            Toast.makeText(this, "Shared resources reset", Toast.LENGTH_SHORT).show();
-                        } catch (Exception e) {
-                            Toast.makeText(this, "Error resetting: " + e.getMessage(), Toast.LENGTH_SHORT).show();
-                        }
-                    })
-                    .setNegativeButton("Cancel", null)
-                    .show();
+            List<SharedResource> loaded = items;
+            String emptyText = empty;
+            onUi(() -> {
+                if (folder != openFolders.peek()) return;
+                sharedAdapter.setItems(loaded);
+                show(R.id.progressShared, false);
+                show(R.id.layoutEmptyShared, loaded.isEmpty());
+                setText(R.id.layoutEmptyShared, emptyText);
+                setText(R.id.tvSharedPath, (folder == null ? "" : folderPath() + " · ") + count(loaded.size(), "item"));
+            });
         });
     }
 
-    private void refreshSettingsTab() {
-        int currentPort = AppPreferences.getServerPort(this);
-        etSettingsPort.setText(String.valueOf(currentPort));
+    private String folderPath() {
+        StringBuilder path = new StringBuilder("Shared files");
+        for (Iterator<SharedResource> it = openFolders.descendingIterator(); it.hasNext(); ) path.append(" › ").append(it.next().displayName);
+        return path.toString();
+    }
 
-        etSettingsFtpPort.setText(String.valueOf(AppPreferences.getFtpPort(this)));
-        switchFtpSecure.setChecked(AppPreferences.isFtpSecure(this));
-        switchFtpAnonymous.setChecked(AppPreferences.isFtpAnonymousAllowed(this));
-        etSettingsFtpUser.setText(AppPreferences.getFtpUsername(this));
-        etSettingsFtpPass.setText(AppPreferences.getFtpPassword(this));
+    private List<SharedResource> listFolder(SharedResource folder) throws IOException {
+        List<SharedResource> items = new ArrayList<>();
+        for (SafStorageGateway.ChildItem child : new SafStorageGateway(this, db).listChildren(folder.opaqueId)) {
+            SharedResource item = new SharedResource();
+            item.opaqueId = child.opaqueId;
+            item.displayName = child.displayName;
+            item.isFolder = child.isFolder;
+            item.size = child.size;
+            item.addedAt = child.lastModified;
+            item.parentOpaqueId = folder.opaqueId;
+            items.add(item);
+        }
+        return items;
+    }
 
+    private void confirmStopSharing(SharedResource resource) {
+        new MaterialAlertDialogBuilder(this)
+                .setTitle("Stop sharing “" + resource.displayName + "”?")
+                .setMessage("People lose access right away. The " + (resource.isFolder ? "folder" : "file") + " stays on your phone.")
+                .setPositiveButton("Stop sharing", (d, w) -> io.execute(() -> {
+                    if (resource.parentOpaqueId == null) {
+                        resources.delete(resource.opaqueId);
+                    } else {
+                        Uri uri = new SafStorageGateway(this, db).resolveUri(resource.opaqueId);
+                        resources.excludeResource(resource.opaqueId, uri == null ? null : uri.toString());
+                    }
+                    onUi(() -> {
+                        message("Stopped sharing " + resource.displayName);
+                        refreshShared();
+                    });
+                }))
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void onPicked(int resultCode, Intent data, boolean isFolder) {
+        Uri uri = data == null ? null : data.getData();
+        if (resultCode != RESULT_OK || uri == null) return;
+        boolean canWrite = (data.getFlags() & Intent.FLAG_GRANT_WRITE_URI_PERMISSION) != 0;
+        int granted = canWrite ? Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION : Intent.FLAG_GRANT_READ_URI_PERMISSION;
+        io.execute(() -> {
+            try {
+                getContentResolver().takePersistableUriPermission(uri, granted);
+            } catch (SecurityException e) {
+                Log.w(TAG, "Provider does not allow lasting access", e);
+                onUi(() -> message("That location can’t be shared. Choose something stored on this phone."));
+                return;
+            }
+            DocumentFile document = isFolder ? DocumentFile.fromTreeUri(this, uri) : DocumentFile.fromSingleUri(this, uri);
+            String name = document != null && document.getName() != null ? document.getName() : uri.getLastPathSegment();
+            String id = resources.addRoot(SafStorageGateway.cleanDisplayName(name), uri.toString(), isFolder);
+            int leftOut = id == null ? 0 : new AccessControlService(db).grantReadToApprovedUsers(id);
+            onUi(() -> {
+                message(id == null ? "That’s already shared" : leftOut == 0 ? "Shared with everyone you’ve approved" : "Shared. People you set to “No access” still can’t open it.");
+                refreshShared();
+            });
+        });
+    }
+
+    // --- Activity ----------------------------------------------------------------------------
+
+    private void setupLogs() {
+        RecyclerView rvLogs = findViewById(R.id.rvLogsTab);
+        rvLogs.setLayoutManager(new LinearLayoutManager(this));
+        rvLogs.setAdapter(logAdapter);
+        onClick(R.id.btnClearLogs, this::clearLogs);
+        refreshLogs();
+    }
+
+    private void refreshLogs() {
+        logAdapter.setItems(ServerRuntime.getInstance().getLogs());
+        show(R.id.tvNoLogs, logAdapter.getItemCount() == 0);
+    }
+
+    private void clearLogs() {
+        ServerRuntime.getInstance().clearLogs();
+        message("Activity cleared");
+    }
+
+    // --- Settings ----------------------------------------------------------------------------
+
+    private EditText field(int layoutId) {
+        return ((TextInputLayout) findViewById(layoutId)).getEditText();
+    }
+
+    /** Returns the port, or -1 after showing the error on the field. */
+    private int readPort(int layoutId) {
+        int port;
+        try {
+            port = Integer.parseInt(field(layoutId).getText().toString().trim());
+        } catch (NumberFormatException e) {
+            port = -1;
+        }
+        boolean valid = port >= AppPreferences.MIN_PORT && port <= AppPreferences.MAX_PORT;
+        ((TextInputLayout) findViewById(layoutId)).setError(valid ? null : "Enter a number from " + AppPreferences.MIN_PORT + " to " + AppPreferences.MAX_PORT);
+        return valid ? port : -1;
+    }
+
+    private void setupSettings() {
+        onClick(R.id.btnSavePort, () -> {
+            int port = readPort(R.id.tilSettingsPort);
+            if (port < 0) return;
+            AppPreferences.setServerPort(this, port);
+            message(FileShareService.isRunning() ? "Saved. Stop and start sharing to use the new port." : "Port saved");
+        });
+        onClick(R.id.btnSaveFtpSettings, this::saveFtpSettings);
+        onClick(R.id.btnManageUsers, () -> startActivity(new Intent(this, UserListActivity.class)));
+        onClick(R.id.btnCreateAdminAccount, () -> AccountDialog.show(this, "Add admin", "Add", true,
+                (username, password) -> new AuthService(new UserDao(db), new SessionDao(db)).createAdmin(username, password),
+                () -> {
+                    message("Admin added");
+                    refreshAdminStatus();
+                }));
+        onClick(R.id.btnGrantAllFilesAccess, this::requestAllFilesAccess);
+        onClick(R.id.btnClearAllLogsSettings, this::clearLogs);
+        onClick(R.id.btnResetDatabase, () -> new MaterialAlertDialogBuilder(this)
+                .setTitle("Stop sharing everything?")
+                .setMessage("Removes every shared item, its permissions and the download statistics. Your files and people’s accounts are kept, and anyone you set to “No access” for an item stays that way.")
+                .setPositiveButton("Stop sharing", (d, w) -> io.execute(() -> {
+                    resources.reset();
+                    ServerRuntime.getInstance().clearLogs();
+                    onUi(() -> {
+                        openFolders.clear();
+                        message("Nothing is shared now");
+                    });
+                }))
+                .setNegativeButton("Cancel", null)
+                .show());
+
+        String theme = AppPreferences.getTheme(this);
+        MaterialButtonToggleGroup themes = findViewById(R.id.groupTheme);
+        themes.check(AppPreferences.THEME_LIGHT.equals(theme) ? R.id.btnThemeLight : AppPreferences.THEME_DARK.equals(theme) ? R.id.btnThemeDark : R.id.btnThemeSystem);
+        themes.addOnButtonCheckedListener((group, id, checked) -> {
+            if (checked) AppPreferences.setTheme(this, id == R.id.btnThemeLight ? AppPreferences.THEME_LIGHT
+                    : id == R.id.btnThemeDark ? AppPreferences.THEME_DARK : AppPreferences.THEME_SYSTEM);
+        });
+    }
+
+    private void saveFtpSettings() {
+        int port = readPort(R.id.tilSettingsFtpPort);
+        String user = field(R.id.tilSettingsFtpUser).getText().toString().trim();
+        String pass = field(R.id.tilSettingsFtpPass).getText().toString();
+        TextInputLayout tilPass = findViewById(R.id.tilSettingsFtpPass);
+        TextInputLayout tilUser = findViewById(R.id.tilSettingsFtpUser);
+        tilUser.setError(user.isEmpty() ? "Enter a username" : null);
+        tilPass.setError(!pass.isEmpty() && pass.length() < AuthService.MIN_PASSWORD_LENGTH ? "Use at least " + AuthService.MIN_PASSWORD_LENGTH + " characters" : null);
+        if (port < 0 || tilUser.getError() != null || tilPass.getError() != null) return;
+
+        AppPreferences.setFtpPort(this, port);
+        AppPreferences.setFtpSecure(this, ((SwitchMaterial) findViewById(R.id.switchFtpSecure)).isChecked());
+        AppPreferences.setFtpAnonymousAllowed(this, ((SwitchMaterial) findViewById(R.id.switchFtpAnonymous)).isChecked());
+        AppPreferences.setFtpUsername(this, user);
+        io.execute(() -> {
+            if (!pass.isEmpty()) AppPreferences.setFtpPassword(this, pass);
+            onUi(() -> {
+                refreshSettings();
+                message(FtpServerManager.getInstance().isRunning() ? "Saved. Stop and start FTP to use a new port or encryption setting." : "FTP settings saved");
+            });
+        });
+    }
+
+    private void refreshSettings() {
+        field(R.id.tilSettingsPort).setText(String.valueOf(AppPreferences.getServerPort(this)));
+        field(R.id.tilSettingsFtpPort).setText(String.valueOf(AppPreferences.getFtpPort(this)));
+        field(R.id.tilSettingsFtpUser).setText(AppPreferences.getFtpUsername(this));
+        field(R.id.tilSettingsFtpPass).setText("");
+        ((SwitchMaterial) findViewById(R.id.switchFtpSecure)).setChecked(AppPreferences.isFtpSecure(this));
+        ((SwitchMaterial) findViewById(R.id.switchFtpAnonymous)).setChecked(AppPreferences.isFtpAnonymousAllowed(this));
+        setText(R.id.tvFtpPasswordStatus, AppPreferences.hasFtpPassword(this) ? "An owner password is set. Leave the field empty to keep it."
+                : "No owner password set, so the owner login is off. Approved people can still use their own accounts.");
         refreshAdminStatus();
     }
 
     private void refreshAdminStatus() {
-        if (tvAdminStatus != null) {
-            new Thread(() -> {
-                com.localshare.persistence.UserDao userDao = new com.localshare.persistence.UserDao(dbHelper);
-                List<com.localshare.domain.model.User> admins = userDao.listAdmins();
-                runOnUiThread(() -> {
-                    if (admins.isEmpty()) {
-                        tvAdminStatus.setText("No admin account configured yet.");
-                        tvAdminStatus.setTextColor(Color.parseColor("#D97706"));
-                    } else {
-                        StringBuilder names = new StringBuilder();
-                        for (int i = 0; i < admins.size(); i++) {
-                            if (i > 0) names.append(", ");
-                            names.append(admins.get(i).username);
-                        }
-                        tvAdminStatus.setText("Admin account(s): " + names);
-                        tvAdminStatus.setTextColor(Color.parseColor("#10B981"));
-                    }
-                });
-            }).start();
-        }
-        if (tvStorageAccessStatus != null) {
-            boolean granted = hasAllFilesAccess();
-            if (granted) {
-                tvStorageAccessStatus.setText("Device File System Access: Granted");
-                tvStorageAccessStatus.setTextColor(Color.parseColor("#10B981"));
-                btnGrantAllFilesAccess.setText("Device File System Access Granted");
-            } else {
-                tvStorageAccessStatus.setText("Device File System Access: Not Granted (shared folders only)");
-                tvStorageAccessStatus.setTextColor(Color.parseColor("#D97706"));
-                btnGrantAllFilesAccess.setText("Grant Full File System Access");
-            }
-        }
-    }
-
-    private boolean hasAllFilesAccess() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            return android.os.Environment.isExternalStorageManager();
-        }
-        return checkSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE) == android.content.pm.PackageManager.PERMISSION_GRANTED;
+        boolean granted = AdminFileSystemController.hasAllFilesAccess(this);
+        setText(R.id.tvStorageAccessStatus, granted ? "Storage access is on." : "Storage access is off. Admins only see shared files.");
+        ((MaterialButton) findViewById(R.id.btnGrantAllFilesAccess)).setText(granted ? "Change storage access" : "Allow storage access");
+        io.execute(() -> {
+            StringBuilder names = new StringBuilder();
+            for (User admin : new UserDao(db).listAdmins()) names.append(names.length() == 0 ? "" : ", ").append(admin.username);
+            onUi(() -> setText(R.id.tvAdminStatus, names.length() == 0 ? "No admin yet." : "Admins: " + names));
+        });
     }
 
     private void requestAllFilesAccess() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            if (android.os.Environment.isExternalStorageManager()) {
-                Toast.makeText(this, "Full File System Access is already granted", Toast.LENGTH_SHORT).show();
-                return;
-            }
-            try {
-                Intent intent = new Intent(android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION);
-                intent.setData(Uri.parse("package:" + getPackageName()));
-                startActivity(intent);
-            } catch (Exception e) {
-                Intent intent = new Intent(android.provider.Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION);
-                startActivity(intent);
-            }
-        } else {
-            requestPermissions(new String[]{
-                    android.Manifest.permission.READ_EXTERNAL_STORAGE,
-                    android.Manifest.permission.WRITE_EXTERNAL_STORAGE
-            }, 102);
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            requestPermissions(new String[]{Manifest.permission.READ_EXTERNAL_STORAGE, Manifest.permission.WRITE_EXTERNAL_STORAGE}, 102);
+            return;
         }
-    }
-
-    private void showCreateAdminDialog() {
-        LinearLayout container = new LinearLayout(this);
-        container.setOrientation(LinearLayout.VERTICAL);
-        int pad = (int) (20 * getResources().getDisplayMetrics().density);
-        container.setPadding(pad, pad / 2, pad, 0);
-
-        final EditText etUser = new EditText(this);
-        etUser.setHint("Admin Username (min 3 chars)");
-        etUser.setSingleLine(true);
-        container.addView(etUser);
-
-        final EditText etPass = new EditText(this);
-        etPass.setHint("Password (min 6 chars)");
-        etPass.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        etPass.setSingleLine(true);
-        container.addView(etPass);
-
-        final EditText etConfirm = new EditText(this);
-        etConfirm.setHint("Confirm Password");
-        etConfirm.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        etConfirm.setSingleLine(true);
-        container.addView(etConfirm);
-
-        AlertDialog dialog = new AlertDialog.Builder(this)
-                .setTitle("Create Admin Account")
-                .setMessage("Admin users can browse shared files & device storage, upload, rename, delete, and download multiple files from any browser.")
-                .setView(container)
-                .setPositiveButton("Create Admin", null)
-                .setNegativeButton("Cancel", null)
-                .create();
-
-        dialog.setOnShowListener(d -> {
-            Button btn = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
-            btn.setOnClickListener(v -> {
-                String username = etUser.getText() != null ? etUser.getText().toString().trim() : "";
-                String pass = etPass.getText() != null ? etPass.getText().toString() : "";
-                String confirm = etConfirm.getText() != null ? etConfirm.getText().toString() : "";
-
-                if (username.length() < 3 || username.length() > 32) {
-                    etUser.setError("Username must be 3-32 characters");
-                    return;
-                }
-                if (pass.length() < 6) {
-                    etPass.setError("Password must be at least 6 characters");
-                    return;
-                }
-                if (!pass.equals(confirm)) {
-                    etConfirm.setError("Passwords do not match");
-                    return;
-                }
-
-                new Thread(() -> {
-                    try {
-                        com.localshare.persistence.UserDao userDao = new com.localshare.persistence.UserDao(dbHelper);
-                        com.localshare.persistence.SessionDao sessionDao = new com.localshare.persistence.SessionDao(dbHelper);
-                        com.localshare.domain.service.AuthService authService = new com.localshare.domain.service.AuthService(userDao, sessionDao);
-                        authService.createAdmin(username, pass.toCharArray());
-                        runOnUiThread(() -> {
-                            Toast.makeText(MainActivity.this, "Admin account '" + username + "' created!", Toast.LENGTH_SHORT).show();
-                            dialog.dismiss();
-                            refreshAdminStatus();
-                        });
-                    } catch (Exception e) {
-                        runOnUiThread(() -> Toast.makeText(MainActivity.this, "Error: " + e.getMessage(), Toast.LENGTH_LONG).show());
-                    }
-                }).start();
-            });
-        });
-        dialog.show();
-    }
-
-    private void setupFilePickers() {
-        openDocTreeLauncher = registerForActivityResult(new ActivityResultContracts.StartActivityForResult(), result -> {
-            if (result.getResultCode() == RESULT_OK && result.getData() != null) {
-                Uri uri = result.getData().getData();
-                if (uri != null) {
-                    getContentResolver().takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
-                    saveSharedResource(uri, true);
-                    Toast.makeText(this, "Folder added to share", Toast.LENGTH_SHORT).show();
-                    refreshSharedTab();
-                }
-            }
-        });
-
-        openDocLauncher = registerForActivityResult(new ActivityResultContracts.StartActivityForResult(), result -> {
-            if (result.getResultCode() == RESULT_OK && result.getData() != null) {
-                Uri uri = result.getData().getData();
-                if (uri != null) {
-                    getContentResolver().takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                    saveSharedResource(uri, false);
-                    Toast.makeText(this, "File added to share", Toast.LENGTH_SHORT).show();
-                    refreshSharedTab();
-                }
-            }
-        });
-    }
-
-    private void saveSharedResource(Uri uri, boolean isFolder) {
-        String name = null;
         try {
-            androidx.documentfile.provider.DocumentFile df = isFolder ?
-                    androidx.documentfile.provider.DocumentFile.fromTreeUri(this, uri) :
-                    androidx.documentfile.provider.DocumentFile.fromSingleUri(this, uri);
-            if (df != null && df.getName() != null) name = df.getName();
-        } catch (Exception ignore) {}
-
-        if (name == null || name.isEmpty()) {
-            name = SafStorageGateway.cleanDisplayName(uri.getLastPathSegment());
-        } else {
-            name = SafStorageGateway.cleanDisplayName(name);
-        }
-
-        String opaque = com.localshare.security.SecureTokenGenerator.generateOpaqueId();
-        ContentValues cv = new ContentValues();
-        cv.put("opaque_id", opaque);
-        cv.put("display_name", name);
-        cv.put("saf_uri", uri.toString());
-        cv.put("is_folder", isFolder ? 1 : 0);
-        cv.put("added_at", System.currentTimeMillis());
-        dbHelper.getWritableDatabase().insert("shared_resources", null, cv);
-    }
-
-    private void updateNetworkInfo() {
-        String ip = NetworkUtil.getLocalIpv4();
-        if (ip == null) ip = "192.168.1.100";
-        int port = AppPreferences.getServerPort(this);
-        String url = "http://" + ip + ":" + port + "/";
-        tvUrl.setText(url);
-        generateQr(url);
-    }
-
-    private void updateLiveMetrics() {
-        ServerRuntime runtime = ServerRuntime.getInstance();
-        tvStatDevices.setText(String.valueOf(runtime.getActiveDevicesCount()));
-        tvStatLoad.setText(runtime.getServerLoadPercent() + "%");
-        tvStatRate.setText(formatServingRate(runtime.getCurrentServingRate()));
-        tvStatRequests.setText(String.valueOf(runtime.getTotalRequests()));
-
-        // Chart & Weekly Stats
-        List<ServerRuntime.DayStat> stats = runtime.getWeeklyStats(this);
-        chartWeeklyDownloads.setStats(stats);
-
-        int totalWeekly = 0;
-        for (ServerRuntime.DayStat s : stats) {
-            totalWeekly += s.downloadCount;
-        }
-        tvWeeklyTotalBadge.setText(totalWeekly + " dl this week");
-    }
-
-    private String formatServingRate(double bytesPerSec) {
-        if (bytesPerSec <= 0) return "0 KB/s";
-        if (bytesPerSec < 1024 * 1024) {
-            return String.format(java.util.Locale.US, "%.1f KB/s", bytesPerSec / 1024.0);
-        }
-        return String.format(java.util.Locale.US, "%.2f MB/s", bytesPerSec / (1024.0 * 1024.0));
-    }
-
-    private void updateServerUi(boolean running) {
-        isServerRunning = running;
-        if (running) {
-            btnStart.setEnabled(false);
-            btnStart.setAlpha(0.35f);
-            btnStop.setEnabled(true);
-            btnStop.setAlpha(1.0f);
-
-            tvStatus.setText("Server Running • Online");
-            tvStatus.setTextColor(Color.parseColor("#10B981"));
-
-            tvTopStatusBadge.setText("ONLINE");
-            tvTopStatusBadge.setTextColor(Color.parseColor("#10B981"));
-            pillServerStatus.setBackgroundResource(R.drawable.bg_pill_green);
-            dotStatus.setBackgroundTintList(ColorStateList.valueOf(Color.parseColor("#10B981")));
-        } else {
-            btnStart.setEnabled(true);
-            btnStart.setAlpha(1.0f);
-            btnStop.setEnabled(false);
-            btnStop.setAlpha(0.35f);
-
-            tvStatus.setText("Server Stopped • Offline");
-            tvStatus.setTextColor(Color.parseColor("#EF4444"));
-
-            tvTopStatusBadge.setText("OFFLINE");
-            tvTopStatusBadge.setTextColor(Color.parseColor("#EF4444"));
-            pillServerStatus.setBackgroundResource(R.drawable.bg_pill_red);
-            dotStatus.setBackgroundTintList(ColorStateList.valueOf(Color.parseColor("#EF4444")));
+            startActivity(new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:" + getPackageName())));
+        } catch (android.content.ActivityNotFoundException e) {
+            startActivity(new Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION));
         }
     }
 
-    private void loadPendingRequests() {
-        try {
-            AccessRequestDao dao = new AccessRequestDao(dbHelper);
-            List<AccessRequest> list = dao.listPending();
-            requestAdapter.setItems(list);
-            if (tvNoRequests != null) {
-                tvNoRequests.setVisibility(list.isEmpty() ? View.VISIBLE : View.GONE);
-            }
-        } catch (Exception ignore) {}
-    }
-
-    private void approveRequest(AccessRequest ar) {
-        try {
-            boolean ok = AccessRequestApprovalHelper.approve(this, ar.userId, ar.username);
-            if (ok) {
-                Toast.makeText(this, "Approved " + ar.username, Toast.LENGTH_SHORT).show();
-                ServerRuntime.getInstance().log("APPROVED", "Approved access for " + ar.username, "127.0.0.1");
-            } else {
-                Toast.makeText(this, "Error approving " + ar.username, Toast.LENGTH_SHORT).show();
-            }
-            loadPendingRequests();
-        } catch (Exception e) {
-            Toast.makeText(this, "Error: " + e.getMessage(), Toast.LENGTH_SHORT).show();
-        }
-    }
-
-    private void rejectRequest(AccessRequest ar) {
-        try {
-            boolean ok = AccessRequestApprovalHelper.reject(this, ar.userId, ar.username);
-            if (ok) {
-                Toast.makeText(this, "Declined " + ar.username, Toast.LENGTH_SHORT).show();
-                ServerRuntime.getInstance().log("DENIED", "Declined access for " + ar.username, "127.0.0.1");
-            } else {
-                Toast.makeText(this, "Error declining " + ar.username, Toast.LENGTH_SHORT).show();
-            }
-            loadPendingRequests();
-        } catch (Exception e) {
-            Toast.makeText(this, "Error: " + e.getMessage(), Toast.LENGTH_SHORT).show();
-        }
-    }
-
-    private void updateFtpUi() {
-        boolean running = FtpServerManager.getInstance().isRunning();
-        int port = FtpServerManager.getInstance().getPort();
-        boolean sec = FtpServerManager.getInstance().isSecure();
-        String url = FtpServerManager.getInstance().getFtpUrl(this);
-        tvFtpUrl.setText(url);
-
-        if (running) {
-            tvFtpStatus.setText("FTP Running • Port " + port + (sec ? " (FTPS TLS)" : ""));
-            tvFtpStatus.setTextColor(getColor(R.color.status_online));
-            btnStartFtp.setEnabled(false);
-            btnStopFtp.setEnabled(true);
-        } else {
-            tvFtpStatus.setText("FTP Stopped • Offline");
-            tvFtpStatus.setTextColor(getColor(R.color.status_offline));
-            btnStartFtp.setEnabled(true);
-            btnStopFtp.setEnabled(false);
-        }
-    }
-
-    private final BroadcastReceiver statusReceiver = new BroadcastReceiver() {
-        @Override
-        public void onReceive(Context c, Intent intent) {
-            if (intent == null) return;
-            if (FtpServerManager.BROADCAST_FTP_STATUS.equals(intent.getAction())) {
-                updateFtpUi();
-                return;
-            }
-            if (FileShareService.BROADCAST_REQUESTS_UPDATED.equals(intent.getAction())) {
-                loadPendingRequests();
-                return;
-            }
-            boolean running = intent.getBooleanExtra("running", false);
-            int port = intent.getIntExtra("port", 8080);
-            String ip = intent.getStringExtra("ip");
-            String error = intent.getStringExtra("error");
-            if (error != null) {
-                tvStatus.setText("Error: " + error);
-                tvStatus.setTextColor(Color.parseColor("#EF4444"));
-                updateServerUi(false);
-                return;
-            }
-            if (running) {
-                String url = "http://" + ip + ":" + port + "/";
-                tvUrl.setText(url);
-                generateQr(url);
-                updateServerUi(true);
-            } else {
-                updateNetworkInfo();
-                updateServerUi(false);
-            }
-        }
-    };
-
-    private void generateQr(String url) {
-        try {
-            QRCodeWriter writer = new QRCodeWriter();
-            com.google.zxing.common.BitMatrix matrix = writer.encode(url, BarcodeFormat.QR_CODE, 512, 512);
-            BarcodeEncoder encoder = new BarcodeEncoder();
-            Bitmap bmp = encoder.createBitmap(matrix);
-            ivQr.setImageBitmap(bmp);
-        } catch (Exception e) {
-            e.printStackTrace();
-        }
-    }
+    // --- Lifecycle ---------------------------------------------------------------------------
 
     @Override
     protected void onResume() {
         super.onResume();
+        if (db == null) return;
         AccessRequestNotifier.addListener(this);
-        loadPendingRequests();
-        updateLiveMetrics();
-        updateFtpUi();
         refreshAdminStatus();
-        handler.removeCallbacks(pollRunnable);
-        handler.post(pollRunnable);
+        handler.post(poll);
     }
 
     @Override
     protected void onPause() {
         super.onPause();
         AccessRequestNotifier.removeListener(this);
-        handler.removeCallbacks(pollRunnable);
+        handler.removeCallbacks(poll);
     }
 
     @Override
     public void onRequestsChanged() {
-        runOnUiThread(this::loadPendingRequests);
+        runOnUiThread(this::refreshHome);
     }
 
     @Override
     protected void onDestroy() {
         super.onDestroy();
-        AccessRequestNotifier.removeListener(this);
-        handler.removeCallbacks(pollRunnable);
-        try {
+        if (db != null) {
             unregisterReceiver(statusReceiver);
-        } catch (Exception ignore) {}
+            ServerRuntime.getInstance().removeLogListener(logListener);
+        }
+        io.shutdown();
     }
 }

@@ -1,0 +1,315 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/tabSettings"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:clipToPadding="false"
+    android:paddingHorizontal="@dimen/page_gutter"
+    android:paddingBottom="12dp"
+    android:scrollbarStyle="outsideOverlay">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:focusableInTouchMode="true"
+        android:orientation="vertical">
+
+        <TextView
+            style="@style/Text.Title"
+            android:layout_marginVertical="14dp"
+            android:text="Settings" />
+
+        <com.google.android.material.card.MaterialCardView style="@style/Card">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:padding="@dimen/card_padding">
+
+                <TextView
+                    style="@style/Text.Heading"
+                    android:text="People" />
+
+                <TextView
+                    style="@style/Text.Meta"
+                    android:layout_marginTop="4dp"
+                    android:text="Approve visitors, choose what each person can open, reset passwords or block someone." />
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnManageUsers"
+                    style="@style/Button.Primary"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:text="Manage people" />
+            </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
+
+        <com.google.android.material.card.MaterialCardView style="@style/Card">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:padding="@dimen/card_padding">
+
+                <TextView
+                    style="@style/Text.Heading"
+                    android:text="Admin account" />
+
+                <TextView
+                    style="@style/Text.Meta"
+                    android:layout_marginTop="4dp"
+                    android:text="Admins can upload, rename and delete shared files from a browser. With storage access on, they can also manage everything in this phone’s shared storage." />
+                <TextView
+                    android:id="@+id/tvAdminStatus"
+                    style="@style/Text.Meta"
+                    android:layout_marginTop="12dp" />
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnCreateAdminAccount"
+                    style="@style/Button.Secondary"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:text="Add admin" />
+                <TextView
+                    android:id="@+id/tvStorageAccessStatus"
+                    style="@style/Text.Meta"
+                    android:layout_marginTop="12dp" />
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnGrantAllFilesAccess"
+                    style="@style/Button.Secondary"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:text="Allow storage access" />
+            </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
+
+        <com.google.android.material.card.MaterialCardView style="@style/Card">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:padding="@dimen/card_padding">
+
+                <TextView
+                    style="@style/Text.Heading"
+                    android:text="Web sharing" />
+                <com.google.android.material.textfield.TextInputLayout
+                    android:id="@+id/tilSettingsPort"
+                    style="@style/Field"
+                    android:layout_marginTop="12dp"
+                    android:hint="Port (1024 to 65535)">
+
+                    <com.google.android.material.textfield.TextInputEditText
+                        android:id="@+id/etSettingsPort"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:inputType="number"
+                        android:maxLines="1" />
+                </com.google.android.material.textfield.TextInputLayout>
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnSavePort"
+                    style="@style/Button.Secondary"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:text="Save port" />
+            </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
+
+        <com.google.android.material.card.MaterialCardView style="@style/Card">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:padding="@dimen/card_padding">
+
+                <TextView
+                    style="@style/Text.Heading"
+                    android:text="FTP" />
+
+                <TextView
+                    style="@style/Text.Meta"
+                    android:layout_marginTop="4dp"
+                    android:text="FTP is read-only: people can list and download, not change files." />
+                <com.google.android.material.textfield.TextInputLayout
+                    android:id="@+id/tilSettingsFtpPort"
+                    style="@style/Field"
+                    android:layout_marginTop="12dp"
+                    android:hint="Port (1024 to 65535)">
+
+                    <com.google.android.material.textfield.TextInputEditText
+                        android:id="@+id/etSettingsFtpPort"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:inputType="number"
+                        android:maxLines="1" />
+                </com.google.android.material.textfield.TextInputLayout>
+                <com.google.android.material.switchmaterial.SwitchMaterial
+                    android:id="@+id/switchFtpSecure"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:minHeight="@dimen/touch_target"
+                    android:layout_marginTop="8dp"
+                    android:text="Require encryption (FTPS)"
+                    android:textSize="15sp" />
+
+                <TextView
+                    style="@style/Text.Meta"
+                    android:text="Clients must support explicit TLS and will warn about this phone’s self-signed certificate. When off, passwords and files travel unencrypted." />
+                <com.google.android.material.switchmaterial.SwitchMaterial
+                    android:id="@+id/switchFtpAnonymous"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:minHeight="@dimen/touch_target"
+                    android:layout_marginTop="8dp"
+                    android:text="Allow anyone without a password"
+                    android:textSize="15sp" />
+
+                <TextView
+                    style="@style/Text.Meta"
+                    android:text="Everyone on the network can download every shared file." />
+                <com.google.android.material.textfield.TextInputLayout
+                    android:id="@+id/tilSettingsFtpUser"
+                    style="@style/Field"
+                    android:layout_marginTop="12dp"
+                    android:hint="Owner username">
+
+                    <com.google.android.material.textfield.TextInputEditText
+                        android:id="@+id/etSettingsFtpUser"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:inputType="text"
+                        android:maxLines="1" />
+                </com.google.android.material.textfield.TextInputLayout>
+                <com.google.android.material.textfield.TextInputLayout
+                    android:id="@+id/tilSettingsFtpPass"
+                    style="@style/Field"
+                    android:layout_marginTop="12dp"
+                    android:hint="New owner password"
+                    app:endIconMode="password_toggle">
+
+                    <com.google.android.material.textfield.TextInputEditText
+                        android:id="@+id/etSettingsFtpPass"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:inputType="textPassword"
+                        android:maxLines="1" />
+                </com.google.android.material.textfield.TextInputLayout>
+                <TextView
+                    android:id="@+id/tvFtpPasswordStatus"
+                    style="@style/Text.Meta"
+                    android:layout_marginTop="12dp" />
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnSaveFtpSettings"
+                    style="@style/Button.Secondary"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:text="Save FTP settings" />
+            </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
+
+        <com.google.android.material.card.MaterialCardView style="@style/Card">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:padding="@dimen/card_padding">
+
+                <TextView
+                    style="@style/Text.Heading"
+                    android:text="Appearance" />
+                <com.google.android.material.button.MaterialButtonToggleGroup
+                    android:id="@+id/groupTheme"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    app:selectionRequired="true"
+                    app:singleSelection="true">
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnThemeSystem"
+                        style="@style/Button.Choice"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:minHeight="@dimen/touch_target"
+                        android:text="System" />
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnThemeLight"
+                        style="@style/Button.Choice"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:minHeight="@dimen/touch_target"
+                        android:text="Light" />
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnThemeDark"
+                        style="@style/Button.Choice"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:minHeight="@dimen/touch_target"
+                        android:text="Dark" />
+                </com.google.android.material.button.MaterialButtonToggleGroup>
+            </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
+
+        <com.google.android.material.card.MaterialCardView style="@style/Card">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:padding="@dimen/card_padding">
+
+                <TextView
+                    style="@style/Text.Heading"
+                    android:text="Maintenance" />
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnClearAllLogsSettings"
+                    style="@style/Button.Secondary"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:text="Clear activity" />
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnResetDatabase"
+                    style="@style/Button.Danger"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:text="Stop sharing everything" />
+            </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
+
+        <com.google.android.material.card.MaterialCardView style="@style/Card">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:padding="@dimen/card_padding">
+
+                <TextView
+                    style="@style/Text.Heading"
+                    android:text="About WiShare" />
+
+                <TextView
+                    style="@style/Text.Meta"
+                    android:layout_marginTop="4dp"
+                    android:text="Version 2.0.0. Files go straight from this phone to the other device over your local network. Web sharing uses plain HTTP, which is not encrypted, so use it on networks you trust." />
+            </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
+
+    </LinearLayout>
+</ScrollView>

@@ -28,7 +28,7 @@ public class AccessRequestActionReceiver extends BroadcastReceiver {
                     public final void run() {
                         Context context2 = context;
                         String str = username;
-                        Toast.makeText(context2, "Approved access for " + (str != null ? str : "user"), 0).show();
+                        Toast.makeText(context2, "Approved access for " + (str != null ? str : "user"), Toast.LENGTH_SHORT).show();
                     }
                 });
                 return;
@@ -43,7 +43,7 @@ public class AccessRequestActionReceiver extends BroadcastReceiver {
                     public final void run() {
                         Context context2 = context;
                         String str = username;
-                        Toast.makeText(context2, "Declined access for " + (str != null ? str : "user"), 0).show();
+                        Toast.makeText(context2, "Declined access for " + (str != null ? str : "user"), Toast.LENGTH_SHORT).show();
                     }
                 });
             }
